@@ -283,8 +283,9 @@ obx_int.ModelDefinition getObjectBoxModel() {
           rootOffset,
           6,
         );
-        final privacyParam = const fb.StringReader(asciiOptimization: true)
-            .vTableGetNullable(buffer, rootOffset, 8);
+        final privacyParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGetNullable(buffer, rootOffset, 8);
         final noCacheParam = const fb.BoolReader().vTableGetNullable(
           buffer,
           rootOffset,
@@ -389,24 +390,31 @@ obx_int.ModelDefinition getObjectBoxModel() {
           rootOffset,
           20,
         );
-        final keyParam = const fb.StringReader(asciiOptimization: true)
-            .vTableGet(buffer, rootOffset, 6, '');
-        final contentParam = const fb.Uint8ListReader(
-          lazy: false,
-        ).vTableGetNullable(buffer, rootOffset, 8) as Uint8List?;
+        final keyParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGet(buffer, rootOffset, 6, '');
+        final contentParam =
+            const fb.Uint8ListReader(
+                  lazy: false,
+                ).vTableGetNullable(buffer, rootOffset, 8)
+                as Uint8List?;
         final dateParam = dateValue == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(dateValue);
-        final eTagParam = const fb.StringReader(asciiOptimization: true)
-            .vTableGetNullable(buffer, rootOffset, 12);
+        final eTagParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGetNullable(buffer, rootOffset, 12);
         final expiresParam = expiresValue == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(expiresValue);
-        final headersParam = const fb.Uint8ListReader(
-          lazy: false,
-        ).vTableGetNullable(buffer, rootOffset, 16) as Uint8List?;
-        final lastModifiedParam = const fb.StringReader(asciiOptimization: true)
-            .vTableGetNullable(buffer, rootOffset, 18);
+        final headersParam =
+            const fb.Uint8ListReader(
+                  lazy: false,
+                ).vTableGetNullable(buffer, rootOffset, 16)
+                as Uint8List?;
+        final lastModifiedParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGetNullable(buffer, rootOffset, 18);
         final maxStaleParam = maxStaleValue == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(maxStaleValue);
@@ -422,8 +430,9 @@ obx_int.ModelDefinition getObjectBoxModel() {
         final responseDateParam = DateTime.fromMillisecondsSinceEpoch(
           const fb.Int64Reader().vTableGet(buffer, rootOffset, 22, 0),
         );
-        final urlParam = const fb.StringReader(asciiOptimization: true)
-            .vTableGet(buffer, rootOffset, 26, '');
+        final urlParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGet(buffer, rootOffset, 26, '');
         final statusCodeParam = const fb.Int64Reader().vTableGetNullable(
           buffer,
           rootOffset,
