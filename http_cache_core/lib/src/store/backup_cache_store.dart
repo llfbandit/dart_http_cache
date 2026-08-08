@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../model/cache/cache_priority.dart';
 import '../model/cache/cache_response.dart';
 import 'store.dart';
@@ -17,34 +19,33 @@ class BackupCacheStore extends CacheStore {
   final CacheStore secondary;
 
   BackupCacheStore({required this.primary, required this.secondary}) {
-    clean(staleOnly: true);
+    // Best-effort: a failing store must not raise an uncaught async error.
+    unawaited(clean(staleOnly: true).catchError((_) {}));
   }
 
   @override
   Future<void> clean({
     CachePriority priorityOrBelow = CachePriority.high,
     bool staleOnly = false,
-  }) async {
-    await primary.clean(priorityOrBelow: priorityOrBelow, staleOnly: staleOnly);
-    return secondary.clean(
-      priorityOrBelow: priorityOrBelow,
-      staleOnly: staleOnly,
+  }) {
+    return _both(
+      (s) => s.clean(priorityOrBelow: priorityOrBelow, staleOnly: staleOnly),
     );
   }
 
   @override
-  Future<void> delete(String key, {bool staleOnly = false}) async {
-    await primary.delete(key, staleOnly: staleOnly);
-    return secondary.delete(key, staleOnly: staleOnly);
+  Future<void> delete(String key, {bool staleOnly = false}) {
+    return _both((s) => s.delete(key, staleOnly: staleOnly));
   }
 
   @override
   Future<void> deleteFromPath(
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-  }) async {
-    await primary.deleteFromPath(pathPattern, queryParams: queryParams);
-    return secondary.deleteFromPath(pathPattern, queryParams: queryParams);
+  }) {
+    return _both(
+      (s) => s.deleteFromPath(pathPattern, queryParams: queryParams),
+    );
   }
 
   @override
@@ -80,14 +81,20 @@ class BackupCacheStore extends CacheStore {
   }
 
   @override
-  Future<void> set(CacheResponse response) async {
-    await primary.set(response);
-    return secondary.set(response);
+  Future<void> set(CacheResponse response) {
+    return _both((s) => s.set(response));
   }
 
   @override
-  Future<void> close() async {
-    await primary.close();
-    return secondary.close();
+  Future<void> close() {
+    return _both((s) => s.close());
+  }
+
+  /// Runs [op] on both stores even if one fails, then rethrows the first error.
+  Future<void> _both(Future<void> Function(CacheStore store) op) {
+    return Future.wait([
+      Future.sync(() => op(primary)),
+      Future.sync(() => op(secondary)),
+    ]);
   }
 }

@@ -26,6 +26,36 @@ void main() {
       );
     });
 
+    test('== with another type returns false', () {
+      // ignore: unrelated_type_equality_checks
+      expect(cacheResponse == 'x', isFalse);
+      // ignore: unrelated_type_equality_checks
+      expect(CacheControl() == 'x', isFalse);
+    });
+
+    test('isExpired does not throw on a malformed url', () {
+      final response = cacheResponse.copyWith(
+        url: 'http://[bad',
+        // Old enough that heuristic freshness would make it fresh.
+        lastModified: HttpDate.format(
+          DateTime.now().subtract(const Duration(days: 10)),
+        ),
+      );
+      expect(response.isExpired(CacheControl()), isTrue);
+    });
+
+    test('302 & 307 get no heuristic freshness', () {
+      for (final statusCode in [302, 307]) {
+        final response = cacheResponse.copyWith(
+          statusCode: statusCode,
+          lastModified: HttpDate.format(
+            DateTime.now().subtract(const Duration(days: 10)),
+          ),
+        );
+        expect(response.isExpired(CacheControl()), isTrue);
+      }
+    });
+
     test('isStaled returns false when no maxStale is set', () {
       expect(cacheResponse.isStaled(), isFalse);
     });

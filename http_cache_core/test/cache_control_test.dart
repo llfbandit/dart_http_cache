@@ -180,4 +180,34 @@ void main() {
     final cacheControl3 = CacheControl.fromHeader([cacheControl2.toHeader()]);
     expect(cacheControl1, equals(cacheControl3));
   });
+
+  test('directive names are case-insensitive', () {
+    final cc = CacheControl.fromString('No-Store, Max-Age=60, PUBLIC');
+    expect(cc.noStore, isTrue);
+    expect(cc.maxAge, 60);
+    expect(cc.privacy, 'public');
+  });
+
+  test('privacy is the directive name, even with an argument', () {
+    expect(CacheControl.fromString('private=foo').privacy, 'private');
+    final cc = CacheControl.fromString('private="set-cookie, x", max-age=5');
+    expect(cc.privacy, 'private');
+    expect(cc.maxAge, 5);
+    expect(cc.other, isEmpty);
+  });
+
+  test('max-stale: bare is unlimited, invalid value is ignored', () {
+    expect(CacheControl.fromString('max-stale').maxStale, 315360000);
+    expect(CacheControl.fromString('max-stale=30').maxStale, 30);
+    expect(CacheControl.fromString('max-stale=""').maxStale, -1);
+    expect(CacheControl.fromString('max-stale=abc').maxStale, -1);
+  });
+
+  test('private wins over public', () {
+    expect(CacheControl.fromString('public, private').privacy, 'private');
+  });
+
+  test('quoted values are unescaped', () {
+    expect(CacheControl.fromString(r'max-age="6\0"').maxAge, 60);
+  });
 }

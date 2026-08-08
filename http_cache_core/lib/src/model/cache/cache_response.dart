@@ -171,7 +171,10 @@ class CacheResponse {
       return delta > 0 ? delta : 0;
     }
 
-    if (lastModified != null && Uri.parse(url).query.isEmpty) {
+    // 302 & 307 aren't heuristically cacheable (RFC 7231 §6.1).
+    if (statusCode == 302 || statusCode == 307) return 0;
+
+    if (lastModified != null && (Uri.tryParse(url)?.query.isEmpty ?? false)) {
       // As recommended by the HTTP RFC, the max age of a document
       // should be defaulted to 10% of the document's age
       // at the time it was served.
@@ -252,10 +255,11 @@ class CacheResponse {
   static const _eq = DeepCollectionEquality();
 
   @override
-  bool operator ==(covariant CacheResponse other) {
+  bool operator ==(Object other) {
     if (identical(this, other)) return true;
 
-    return other.cacheControl == cacheControl &&
+    return other is CacheResponse &&
+        other.cacheControl == cacheControl &&
         _eq.equals(other.content, content) &&
         other.date == date &&
         other.eTag == eTag &&

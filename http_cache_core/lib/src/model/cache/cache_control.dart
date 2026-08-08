@@ -4,7 +4,10 @@ import 'package:string_scanner/string_scanner.dart';
 
 final _knownAttributes = RegExp(
   r'^(max-age|max-stale|min-fresh|must-revalidate|public|private|no-cache|no-store)$',
+  caseSensitive: false,
 );
+final _quotedString = RegExp(r'"(?:[^"\\]|\\.)*"');
+final _quotedPair = RegExp(r'\\(.)');
 
 const _maxAgeHeader = 'max-age';
 const _maxStaleHeader = 'max-stale';
@@ -101,15 +104,23 @@ class CacheControl {
         final attribute = scanner.lastMatch![0]!;
 
         if (_knownAttributes.hasMatch(attribute)) {
+          final name = attribute.toLowerCase();
           if (scanner.scan('=')) {
-            scanner.expect(token);
-            parameters[attribute] = scanner.lastMatch![0]!;
+            if (scanner.scan(_quotedString)) {
+              final quoted = scanner.lastMatch![0]!;
+              parameters[name] = quoted
+                  .substring(1, quoted.length - 1)
+                  .replaceAllMapped(_quotedPair, (m) => m[1]!);
+            } else {
+              scanner.expect(token);
+              parameters[name] = scanner.lastMatch![0]!;
+            }
           } else {
-            parameters[attribute] = attribute;
+            parameters[name] = name;
           }
         } else {
           if (scanner.scan('=')) {
-            scanner.expect(token);
+            if (!scanner.scan(_quotedString)) scanner.expect(token);
             other.add('$attribute=${scanner.lastMatch![0]!}');
           } else {
             other.add(attribute);
@@ -144,12 +155,18 @@ class CacheControl {
 
     return CacheControl(
       maxAge: int.tryParse(parameters[_maxAgeHeader] ?? '') ?? -1,
-      maxStale: parameters.containsKey(_maxStaleHeader)
-          ? (int.tryParse(parameters[_maxStaleHeader]!) ?? _maxStaleUnlimited)
-          : -1,
+      // A bare max-stale stores its own name; an invalid value is ignored.
+      maxStale: parameters[_maxStaleHeader] == _maxStaleHeader
+          ? _maxStaleUnlimited
+          : int.tryParse(parameters[_maxStaleHeader] ?? '') ?? -1,
       minFresh: int.tryParse(parameters[_minFreshHeader] ?? '') ?? -1,
       mustRevalidate: parameters.containsKey(_mustRevalidateHeader),
-      privacy: parameters[_publicHeader] ?? parameters[_privateHeader],
+      // The more restrictive private wins over public.
+      privacy: parameters.containsKey(_privateHeader)
+          ? _privateHeader
+          : parameters.containsKey(_publicHeader)
+          ? _publicHeader
+          : null,
       noCache: parameters.containsKey(_noCacheHeader),
       noStore: parameters.containsKey(_noStoreHeader),
       other: other,
@@ -179,10 +196,11 @@ class CacheControl {
   static const _eq = DeepCollectionEquality();
 
   @override
-  bool operator ==(covariant CacheControl other) {
+  bool operator ==(Object other) {
     if (identical(this, other)) return true;
 
-    return other.maxAge == maxAge &&
+    return other is CacheControl &&
+        other.maxAge == maxAge &&
         other.privacy == privacy &&
         other.noCache == noCache &&
         other.noStore == noStore &&

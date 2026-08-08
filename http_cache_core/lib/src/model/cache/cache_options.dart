@@ -28,6 +28,9 @@ class CacheOptions {
 
   /// Builds the unique key used for indexing a request in cache.
   /// Default to [CacheOptions.defaultCacheKeyBuilder]
+  ///
+  /// `Vary` is not honored: when responses vary on request headers
+  /// (e.g. `Accept-Language`, `Authorization`), include them in the key.
   final CacheKeyBuilder keyBuilder;
 
   /// Overrides any HTTP directive to delete entry past this duration.
@@ -54,6 +57,9 @@ class CacheOptions {
   final CacheCipher? cipher;
 
   /// allow POST method request to be cached.
+  ///
+  /// The default [keyBuilder] uses the URL only, so POSTs with different
+  /// bodies share an entry: assign a body-aware [keyBuilder] when `true`.
   final bool allowPostMethod;
 
   // UUID helper to mark requests.

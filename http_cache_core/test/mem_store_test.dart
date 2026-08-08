@@ -85,5 +85,29 @@ void main() {
     expect(await store.exists('foo2'), isFalse);
   });
 
+  test('pathExists does not throw on a malformed url', () {
+    expect(
+      store.pathExists('http://[bad', RegExp('.*'), queryParams: {'a': null}),
+      isFalse,
+    );
+    expect(store.pathExists('http://[bad', RegExp('.*')), isTrue);
+  });
+
+  test('pathExists matches any value of a repeated query key', () {
+    const url = 'https://ok.org/items?tag=a&tag=b';
+    expect(
+      store.pathExists(url, RegExp('items'), queryParams: {'tag': 'a'}),
+      isTrue,
+    );
+    expect(
+      store.pathExists(url, RegExp('items'), queryParams: {'tag': 'b'}),
+      isTrue,
+    );
+    expect(
+      store.pathExists(url, RegExp('items'), queryParams: {'tag': 'c'}),
+      isFalse,
+    );
+  });
+
   commonStoreTests(() => store, persistent: false);
 }

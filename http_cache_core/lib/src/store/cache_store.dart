@@ -69,7 +69,7 @@ abstract class CacheStore {
   Future<void> close();
 
   /// Checks if the given url matches with the given filters.
-  /// [url] must conform to uri parsing.
+  /// A url that can't be parsed never matches [queryParams].
   bool pathExists(
     String url,
     RegExp pathPattern, {
@@ -79,12 +79,15 @@ abstract class CacheStore {
 
     var hasMatch = true;
 
-    final uri = Uri.parse(url);
     if (queryParams != null) {
+      final uri = Uri.tryParse(url);
+      if (uri == null) return false;
+
       for (final entry in queryParams.entries) {
-        hasMatch &= uri.queryParameters.containsKey(entry.key);
+        final values = uri.queryParametersAll[entry.key];
+        hasMatch &= values != null;
         if (entry.value != null) {
-          hasMatch &= uri.queryParameters[entry.key] == entry.value;
+          hasMatch &= values?.contains(entry.value) ?? false;
         }
         if (!hasMatch) break;
       }

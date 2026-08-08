@@ -36,6 +36,22 @@ void main() {
 
   commonStoreTests(() => store, persistent: false);
 
+  test('delete reaches secondary when primary fails', () async {
+    final secondary = MemCacheStore();
+    await secondary.set(_makeResponse('key1', 'https://example.com'));
+    final testStore = BackupCacheStore(
+      primary: _FailingStore(),
+      secondary: secondary,
+    );
+
+    await expectLater(testStore.delete('key1'), throwsStateError);
+    await expectLater(
+      testStore.deleteFromPath(RegExp('example')),
+      throwsStateError,
+    );
+    expect(await secondary.exists('key1'), isFalse);
+  });
+
   test(
     'getFromPath deduplicates by key when primary and secondary both match',
     () async {
@@ -66,4 +82,22 @@ void main() {
       expect(results.first.responseDate, equals(primaryResponse.responseDate));
     },
   );
+}
+
+class _FailingStore extends MemCacheStore {
+  @override
+  Future<void> clean({
+    CachePriority priorityOrBelow = CachePriority.high,
+    bool staleOnly = false,
+  }) async {}
+
+  @override
+  Future<void> delete(String key, {bool staleOnly = false}) =>
+      throw StateError('fail');
+
+  @override
+  Future<void> deleteFromPath(
+    RegExp pathPattern, {
+    Map<String, String?>? queryParams,
+  }) => throw StateError('fail');
 }

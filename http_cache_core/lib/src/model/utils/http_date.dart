@@ -182,6 +182,12 @@ class HttpDate {
       minutes = expectNum(':');
       seconds = expectNum(' ');
       expect('GMT');
+      if (year < 100) {
+        // RFC 7231 §7.1.1.1: map a two-digit year to within 50 years of now.
+        final now = DateTime.now().toUtc().year;
+        year += now - now % 100;
+        if (year > now + 50) year -= 100;
+      }
     }
     expectEnd();
     return DateTime.utc(year, month + 1, day, hours, minutes, seconds, 0);

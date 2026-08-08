@@ -173,6 +173,29 @@ void main() {
       },
     );
 
+    test('compute does not cache a Vary: * response', () async {
+      final request = MockRequest(url: Uri.parse('https://ok.org'));
+      final response = MockResponse(
+        statusCode: 200,
+        headers: {
+          'cache-control': ['public, max-age=3600'],
+          'vary': ['Accept, *'],
+        },
+      );
+
+      final strategy =
+          await CacheStrategyFactory(
+            request: request,
+            cacheOptions: cacheOptions,
+            response: response,
+          ).compute(
+            cacheResponseBuilder: () async =>
+                cacheResponsefrom(cacheOptions, request, response),
+          );
+
+      expect(strategy.cacheResponse, isNull);
+    });
+
     test('compute returns cached response when valid', () async {
       final request = MockRequest(url: Uri.parse('https://ok.org'));
       // Set up the response to be cacheable
@@ -587,6 +610,83 @@ void main() {
           reason: 'status $code should be cached',
         );
       }
+    });
+
+    test(
+      'force policies still skip non-allowed statuses and attachments',
+      () async {
+        Future<CacheStrategy> computeStrategy(
+          CachePolicy policy,
+          MockResponse response,
+        ) {
+          final options = cacheOptions.copyWith(policy: policy);
+          final request = MockRequest(url: Uri.parse('https://ok.org'));
+          return CacheStrategyFactory(
+            request: request,
+            cacheOptions: options,
+            response: response,
+          ).compute(
+            cacheResponseBuilder: () async =>
+                cacheResponsefrom(options, request, response),
+          );
+        }
+
+        for (final policy in [
+          CachePolicy.forceCache,
+          CachePolicy.refreshForceCache,
+        ]) {
+          var strategy = await computeStrategy(
+            policy,
+            MockResponse(statusCode: 500),
+          );
+          expect(strategy.cacheResponse, isNull, reason: '$policy 500');
+
+          strategy = await computeStrategy(
+            policy,
+            MockResponse(statusCode: 200, attachment: true),
+          );
+          expect(strategy.cacheResponse, isNull, reason: '$policy attachment');
+
+          strategy = await computeStrategy(
+            policy,
+            MockResponse(
+              statusCode: 200,
+              headers: {
+                'cache-control': ['no-store'],
+              },
+            ),
+          );
+          expect(strategy.cacheResponse, isNotNull, reason: '$policy no-store');
+        }
+      },
+    );
+
+    test('response phase leaves the sent request headers alone', () async {
+      final request = MockRequest(
+        url: Uri.parse('https://ok.org'),
+        headers: {
+          ifNoneMatchHeader: 'abc',
+          ifModifiedSinceHeader: HttpDate.format(DateTime.now()),
+        },
+      );
+      final response = MockResponse(
+        statusCode: 200,
+        headers: {
+          'cache-control': ['no-store'],
+        },
+      );
+      final strategy =
+          await CacheStrategyFactory(
+            request: request,
+            cacheOptions: cacheOptions,
+            response: response,
+          ).compute(
+            cacheResponseBuilder: () async =>
+                cacheResponsefrom(cacheOptions, request, response),
+          );
+
+      expect(strategy.cacheResponse, isNull);
+      expect(request.headers[ifModifiedSinceHeader], isNotNull);
     });
   });
 }

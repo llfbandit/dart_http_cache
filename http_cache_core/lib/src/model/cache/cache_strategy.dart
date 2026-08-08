@@ -34,7 +34,7 @@ class CacheStrategyFactory {
     203,
     // Moved Permanently
     301,
-    // No-Content
+    // Not Modified
     304,
     // Found
     302,
@@ -79,12 +79,12 @@ class CacheStrategyFactory {
       request.headers[cacheControlHeader],
     );
 
-    if (cacheResponseBuilder != null && resp != null && cache == null) {
-      // No cached response...
-      if (_isCacheable(rqCacheCtrl, resp)) {
-        // build it!
+    if (cacheResponseBuilder != null && resp != null) {
+      // Response phase: build the entry if cacheable, never touch the sent request.
+      if (cache == null && _isCacheable(rqCacheCtrl, resp)) {
         return CacheStrategy(null, await cacheResponseBuilder());
       }
+      return CacheStrategy(request, null);
     }
 
     // If-None-Match takes precedence over If-Modified-Since (RFC 7232 §6).
@@ -132,8 +132,6 @@ class CacheStrategyFactory {
   bool _isCacheable(CacheControl rqCacheCtrl, BaseResponse response) {
     if (cacheOptions.policy == CachePolicy.noCache) return false;
 
-    if (_enforceResponseCachable()) return true;
-
     // Always go to network for uncacheable response codes
     final statusCode = response.statusCode;
     if (statusCode == null) return false;
@@ -142,12 +140,21 @@ class CacheStrategyFactory {
     // Skip download
     if (response.isAttachment()) return false;
 
+    // Force policies override no-store and missing cache directives.
+    if (_enforceResponseCachable()) return true;
+
     final respCacheCtrl = CacheControl.fromHeader(
       response.headers[cacheControlHeader],
     );
 
     // revise no-store header with force policy options
     if (rqCacheCtrl.noStore || respCacheCtrl.noStore) {
+      return false;
+    }
+
+    // Vary: * means the response can never match another request.
+    final vary = response.headers[varyHeader]?.join(',').split(',');
+    if (vary != null && vary.any((v) => v.trim() == '*')) {
       return false;
     }
 

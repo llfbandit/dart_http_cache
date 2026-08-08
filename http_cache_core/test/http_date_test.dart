@@ -83,4 +83,21 @@ void main() {
   test('formatParseHttpDate', testFormatParseHttpDate);
   test('parseHttpDate', testParseHttpDate);
   test('parseHttpDateFailures', testParseHttpDateFailures);
+  test('parse two-digit years', () {
+    expect(
+      HttpDate.parse('Sunday, 06-Nov-94 08:49:37 GMT'),
+      DateTime.utc(1994, DateTime.november, 6, 8, 49, 37),
+    );
+    expect(
+      HttpDate.parse('Sun, 06 Nov 94 08:49:37 GMT'),
+      DateTime.utc(1994, DateTime.november, 6, 8, 49, 37),
+    );
+    final nextYear = (DateTime.now().toUtc().year + 1) % 100;
+    expect(
+      HttpDate.parse(
+        'Sunday, 06-Nov-${nextYear.toString().padLeft(2, '0')} 08:49:37 GMT',
+      ).year,
+      DateTime.now().toUtc().year + 1,
+    );
+  });
 }

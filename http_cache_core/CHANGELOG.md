@@ -1,3 +1,8 @@
+## 1.2.0
+- fix: Cache-Control parsing (case, quoted values, invalid `max-stale`, `privacy`).
+- fix: force policies respect allowed status codes and attachments; `Vary: *` is not cached; no heuristic freshness for 302/307.
+- fix: `BackupCacheStore` error handling, and misc robustness fixes.
+
 ## 1.1.4
 - perf: DeepCollectionEquality to static const in CacheResponse and CacheControl.
 - perf: memoize getHeaders() to avoid repeated JSON decode per isExpired() call.
