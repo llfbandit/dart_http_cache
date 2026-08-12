@@ -1,6 +1,6 @@
 /// Abtract request adapter
 abstract class BaseRequest {
-  /// Headers.
+  /// Headers, looked up case-insensitively (e.g. with lowercase names).
   Map<String, String> get headers;
 
   /// Applies a [value] if not null to the request's header or remove it otherwise.

@@ -1,4 +1,6 @@
 ## 1.2.0
+- feat: optional `StreamingCacheStore` interface to stream entry contents.
+- feat: `touchMaxStale` and `revalidationHeaders`, shared by adapters.
 - fix: Cache-Control parsing (case, quoted values, invalid `max-stale`, `privacy`).
 - fix: force policies respect allowed status codes and attachments; `Vary: *` is not cached; no heuristic freshness for 302/307.
 - fix: `BackupCacheStore` error handling, and misc robustness fixes.

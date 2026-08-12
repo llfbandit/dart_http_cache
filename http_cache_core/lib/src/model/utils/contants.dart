@@ -9,6 +9,21 @@ const ifModifiedSinceHeader = 'if-modified-since';
 const ifNoneMatchHeader = 'if-none-match';
 
 const conditionalRequestHeaders = [ifNoneMatchHeader, ifModifiedSinceHeader];
+
+/// Headers refreshed from a 304 response.
+///
+/// https://tools.ietf.org/html/rfc7232#section-4.1
+const revalidationHeaders = [
+  cacheControlHeader,
+  ageHeader,
+  dateHeader,
+  etagHeader,
+  lastModifiedHeader,
+  expiresHeader,
+  contentLocationHeader,
+  varyHeader,
+];
+
 const lastModifiedHeader = 'last-modified';
 const contentTypeHeader = 'content-type';
 
