@@ -399,3 +399,283 @@ Future<void> reopenAfterClose(CacheStore store) async {
   await store.close();
   expect(await store.exists('foo'), isTrue);
 }
+
+/// Registers the [StreamingCacheStore] test suite.
+///
+/// [store] is read lazily so it can be created in `setUp`/`setUpAll`.
+void streamingStoreTests(StreamingCacheStore Function() store) {
+  test('getHeaders skips content', () => getHeadersSkipsContent(store()));
+  test('readContent', () => readContent(store()));
+  test(
+    'readContent never gives a newer content',
+    () => readContentNeverNewer(store()),
+  );
+  test(
+    'reader opened before a replacement reads its own content',
+    () => readerSurvivesReplacement(store()),
+  );
+  test('setHeaders keeps content', () => setHeadersKeepsContent(store()));
+  test(
+    'setHeaders refused once the entry left',
+    () => setHeadersRefusedWhenLeft(store()),
+  );
+  test(
+    'setHeaders from the same entry all succeed',
+    () => setHeadersSameEntry(store()),
+  );
+  test('openWrite commit', () => openWriteCommit(store()));
+  test('openWrite abort', () => openWriteAbort(store()));
+}
+
+/// Response tagged [eTag], see [_body].
+CacheResponse _streamedResponse({
+  String key = 'foo',
+  String eTag = 'an, etag',
+  List<int>? headers,
+  CachePriority priority = CachePriority.normal,
+}) {
+  return CacheResponse(
+    cacheControl: CacheControl(maxAge: 10),
+    content: null,
+    date: DateTime.now(),
+    eTag: eTag,
+    expires: null,
+    headers: headers,
+    key: key,
+    lastModified: null,
+    maxStale: null,
+    priority: priority,
+    requestDate: DateTime.now().subtract(const Duration(milliseconds: 50)),
+    responseDate: DateTime.now(),
+    url: 'https://foo.com',
+    statusCode: 200,
+  );
+}
+
+/// Content of the response tagged [eTag]: the headers and content of a read
+/// must match.
+List<int> _body(String eTag) => utf8.encode('body of $eTag');
+
+Future<void> _setTagged(StreamingCacheStore store, String eTag) =>
+    store.set(_streamedResponse(eTag: eTag).copyWith(content: _body(eTag)));
+
+Future<void> _writeTagged(StreamingCacheStore store, String eTag) async {
+  final sink = await store.openWrite(_streamedResponse(eTag: eTag));
+  await sink.add(_body(eTag));
+  await sink.commit();
+}
+
+Future<List<int>?> _readAll(
+  StreamingCacheStore store,
+  StreamingEntry entry,
+) async {
+  final stream = await store.readContent(entry);
+  if (stream == null) return null;
+  return [for (final chunk in await stream.toList()) ...chunk];
+}
+
+Future<StreamingEntry> _entry(
+  StreamingCacheStore store, [
+  String key = 'foo',
+]) async => (await store.getHeaders(key))!;
+
+/// The stored entry is one response: its content matches its headers.
+Future<void> _expectConsistent(StreamingCacheStore store) async {
+  final entry = await _entry(store);
+  expect(await _readAll(store, entry), _body(entry.response.eTag!));
+}
+
+Future<void> getHeadersSkipsContent(StreamingCacheStore store) async {
+  expect(await store.getHeaders('foo'), isNull);
+
+  final headers = utf8.encode(jsonEncode({'a': 'b'}));
+  await addFooResponse(store, headers: headers);
+
+  final full = await store.get('foo');
+  final resp = (await _entry(store)).response;
+  expect(resp.content, isNull);
+  expect(resp.eTag, full!.eTag);
+  expect(resp.headers, headers);
+  expect(resp.url, full.url);
+  expect(resp.statusCode, full.statusCode);
+  expect(resp.priority, full.priority);
+}
+
+Future<void> readContent(StreamingCacheStore store) async {
+  await addFooResponse(store);
+  final entry = await _entry(store);
+  expect(utf8.decode((await _readAll(store, entry))!), 'fooéèàç');
+
+  // Several chunks.
+  final big = List<int>.generate(300 * 1024, (i) => i % 251);
+  await store.set(_streamedResponse(key: 'big').copyWith(content: big));
+  expect(await _readAll(store, await _entry(store, 'big')), big);
+
+  await store.set(_streamedResponse(key: 'none'));
+  expect(await _readAll(store, await _entry(store, 'none')), isEmpty);
+
+  // Gone.
+  await store.delete('foo');
+  expect(await store.readContent(entry), isNull);
+}
+
+Future<void> readContentNeverNewer(StreamingCacheStore store) async {
+  for (final replace in [_setTagged, _writeTagged]) {
+    await _setTagged(store, 'v1');
+    final entry = await _entry(store);
+    await replace(store, 'v2');
+
+    // Its own content, or none: never v2 with the headers of v1.
+    expect(await _readAll(store, entry), anyOf(isNull, _body('v1')));
+    await _expectConsistent(store);
+  }
+
+  // Stream taken before the replacement, listened after.
+  await _setTagged(store, 'v1');
+  final stream = (await store.readContent(await _entry(store)))!;
+  await _setTagged(store, 'v2');
+  final chunks = <int>[];
+  try {
+    await stream.forEach(chunks.addAll);
+    expect(chunks, _body('v1'));
+  } catch (_) {
+    expect(chunks, isEmpty, reason: 'fails before its first chunk only');
+  }
+}
+
+Future<void> readerSurvivesReplacement(StreamingCacheStore store) async {
+  // Several chunks, so the reader is paused in the middle.
+  final big = List<int>.generate(300 * 1024, (i) => i % 251);
+  await store.set(_streamedResponse(eTag: 'big').copyWith(content: big));
+
+  final read = <int>[];
+  final firstChunk = Completer<void>();
+  final done = Completer<void>();
+  final sub = (await store.readContent(await _entry(store)))!.listen(
+    (chunk) {
+      read.addAll(chunk);
+      if (!firstChunk.isCompleted) firstChunk.complete();
+    },
+    onDone: done.complete,
+    onError: done.completeError,
+  );
+  await firstChunk.future;
+  sub.pause();
+
+  // Replaced twice while read. Each may be refused by the store (e.g. files
+  // held open on Windows), never mixed.
+  for (final eTag in ['v2', 'v3']) {
+    try {
+      await (eTag == 'v2' ? _writeTagged : _setTagged)(store, eTag);
+    } catch (_) {}
+  }
+  final current = await _entry(store);
+  if (current.response.eTag != 'big') await _expectConsistent(store);
+
+  sub.resume();
+  await done.future;
+  expect(read, big);
+}
+
+Future<void> setHeadersKeepsContent(StreamingCacheStore store) async {
+  await addFooResponse(store, priority: CachePriority.low);
+  final entry = await _entry(store);
+
+  // Longer, then shorter fields than the stored ones.
+  for (final eTag in ['a much longer etag than before', 'e']) {
+    final updated = _streamedResponse(
+      eTag: eTag,
+      headers: utf8.encode(jsonEncode({'etag': eTag})),
+      priority: CachePriority.high,
+    );
+    expect(await store.setHeaders(entry, updated), isTrue);
+
+    final resp = await store.get('foo');
+    expect(resp!.eTag, eTag);
+    expect(resp.priority, CachePriority.high);
+    expect(utf8.decode(resp.headers!), jsonEncode({'etag': eTag}));
+    expect(utf8.decode(resp.content!), 'fooéèàç');
+  }
+
+  // Same content: the entry read before is still readable.
+  expect(utf8.decode((await _readAll(store, entry))!), 'fooéèàç');
+}
+
+Future<void> setHeadersRefusedWhenLeft(StreamingCacheStore store) async {
+  // Deleted.
+  await _setTagged(store, 'v1');
+  final deleted = await _entry(store);
+  await store.delete('foo');
+  expect(
+    await store.setHeaders(deleted, _streamedResponse(eTag: 'v1')),
+    isFalse,
+  );
+  expect(await store.exists('foo'), isFalse);
+
+  // Replaced.
+  for (final replace in [_setTagged, _writeTagged]) {
+    await _setTagged(store, 'v1');
+    final entry = await _entry(store);
+    await replace(store, 'v2');
+
+    expect(
+      await store.setHeaders(entry, _streamedResponse(eTag: 'v1')),
+      isFalse,
+    );
+    expect((await _entry(store)).response.eTag, 'v2');
+    await _expectConsistent(store);
+  }
+}
+
+Future<void> setHeadersSameEntry(StreamingCacheStore store) async {
+  // Two revalidations of the same content.
+  await _setTagged(store, 'v1');
+  final entry = await _entry(store);
+
+  final results = await Future.wait([
+    for (final name in ['first', 'second'])
+      store.setHeaders(
+        entry,
+        _streamedResponse(eTag: 'v1', headers: utf8.encode(name)),
+      ),
+  ]);
+  expect(results, [isTrue, isTrue]);
+
+  final stored = await _entry(store);
+  expect(utf8.decode(stored.response.headers!), anyOf('first', 'second'));
+  await _expectConsistent(store);
+}
+
+Future<void> openWriteCommit(StreamingCacheStore store) async {
+  await addFooResponse(store, priority: CachePriority.low);
+
+  final sink = await store.openWrite(
+    _streamedResponse(eTag: 'new', priority: CachePriority.high),
+  );
+  await sink.add(utf8.encode('ab'));
+  await sink.add(utf8.encode('cd'));
+
+  // Not published before commit.
+  expect((await store.get('foo'))!.eTag, 'an, etag');
+
+  await sink.commit();
+
+  final resp = await store.get('foo');
+  expect(resp!.eTag, 'new');
+  expect(resp.priority, CachePriority.high);
+  expect(utf8.decode(resp.content!), 'abcd');
+  expect(() => sink.add([1]), throwsStateError);
+}
+
+Future<void> openWriteAbort(StreamingCacheStore store) async {
+  final sink = await store.openWrite(_streamedResponse());
+  await sink.add(utf8.encode('ab'));
+  await sink.abort();
+  expect(await store.exists('foo'), isFalse);
+
+  await addFooResponse(store);
+  final replaced = await store.openWrite(_streamedResponse(eTag: 'new'));
+  await replaced.add(utf8.encode('ab'));
+  await replaced.abort();
+  expect((await store.get('foo'))!.eTag, 'an, etag');
+}
