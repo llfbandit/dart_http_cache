@@ -1,3 +1,10 @@
+## 3.0.0
+- BREAKING: new file format, entries stored by previous versions are dropped once.
+- feat: implements `StreamingCacheStore`.
+- fix: entries are replaced atomically and never mixed.
+- fix: header updates are appended, a crash can't corrupt the entry.
+- perf: faster writes with less memory, deletes and cleans skip contents.
+
 ## 2.0.2
 - perf: use Uint8List.sublist when decoding fields.
 - fix: don't misreport older store unknown status code entry as 304.
