@@ -38,6 +38,8 @@ class MockHttpClientAdapter implements HttpClientAdapter {
             500,
             headers: {
               Headers.contentTypeHeader: [Headers.jsonContentType],
+              'etag': ['err'],
+              cacheControlHeader: ['max-age=600'],
             },
           );
         }

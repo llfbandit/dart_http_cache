@@ -19,28 +19,16 @@ class DioCacheInterceptor extends Interceptor {
       _options = options,
       _store = options.store!;
 
-  /// Runs [body] and converts any thrown error into a rejected [DioException]
-  /// via [reject]. Centralizes cache-failure handling for the request/response
-  /// hooks so a store exception surfaces as an error instead of hanging.
-  Future<void> _guard(
-    RequestOptions options,
-    Future<void> Function() body,
-    void Function(DioException error) reject,
-  ) async {
-    try {
-      await body();
-    } catch (e, st) {
-      reject(DioException(requestOptions: options, error: e, stackTrace: st));
-    }
-  }
-
   @override
-  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+  void onRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) async {
     // Add time when the request has been sent
     // for further expiry calculation.
     options.extra[extraRequestSentDateKey] = DateTime.now();
 
-    _guard(options, () async {
+    try {
       final cacheOptions = _getCacheOptions(options);
 
       if (_shouldSkip(options, options: cacheOptions)) {
@@ -65,19 +53,23 @@ class DioCacheInterceptor extends Interceptor {
         cacheOptions: cacheOptions,
       ).compute();
 
-      var cacheResponse = strategy.cacheResponse;
-      if (cacheResponse != null) {
+      if (strategy.cacheResponse case final hit?) {
         // Cache hit
 
         // Finish reading content from cached response
-        cacheResponse = await cacheResponse.readContent(
+        var cacheResponse = await hit.readContent(
           cacheOptions,
           readHeaders: false,
           readBody: true,
         );
 
-        // Update cached response if needed
-        cacheResponse = await _updateCacheResponse(cacheResponse, cacheOptions);
+        // Update cached response if needed; a failed write keeps the hit.
+        try {
+          cacheResponse = await _updateCacheResponse(
+            cacheResponse,
+            cacheOptions,
+          );
+        } catch (_) {}
 
         handler.resolve(
           cacheResponse.toResponse(options, fromNetwork: false),
@@ -87,12 +79,15 @@ class DioCacheInterceptor extends Interceptor {
         // Forward with any conditional headers.
         handler.next((strategy.request as DioBaseRequest).request);
       }
-    }, (err) => handler.reject(err, true));
+    } catch (_) {
+      // Cache is best-effort: a store failure falls back to the network.
+      handler.next(options);
+    }
   }
 
   @override
-  void onResponse(Response response, ResponseInterceptorHandler handler) {
-    _guard(response.requestOptions, () async {
+  void onResponse(Response response, ResponseInterceptorHandler handler) async {
+    try {
       final cacheOptions = _getCacheOptions(response.requestOptions);
 
       if (_shouldSkip(
@@ -132,7 +127,10 @@ class DioCacheInterceptor extends Interceptor {
       );
 
       handler.next(response);
-    }, (err) => handler.reject(err, true));
+    } catch (_) {
+      // Cache is best-effort: a store failure must not fail a good response.
+      handler.next(response);
+    }
   }
 
   @override
@@ -145,23 +143,34 @@ class DioCacheInterceptor extends Interceptor {
         return;
       }
 
-      if (isCacheCheckAllowed(err.response?.statusCode, cacheOptions)) {
+      final statusCode = err.response?.statusCode;
+      if (isCacheCheckAllowed(statusCode, cacheOptions)) {
         // Retrieve response from cache
-        final cacheResponse = await _loadResponse(err.requestOptions);
+        final cacheResponse = await _loadCacheResponse(
+          err.requestOptions,
+          readHeaders: true,
+          readBody: true,
+        );
 
-        if (err.response != null && cacheResponse != null) {
-          // Update cache response with response header values
-          await _saveResponse(
-            cacheResponse..updateCacheHeaders(err.response!),
-            cacheOptions,
-            statusCode: err.response?.statusCode,
-          );
-        }
-
-        // Resolve with found cached response
         if (cacheResponse != null) {
-          handler.resolve(cacheResponse);
-          return;
+          final response = cacheResponse.toResponse(err.requestOptions);
+
+          // Only a 304 may refresh the cached headers (RFC 7232 4.1).
+          // It also revalidates the entry, so maxStale doesn't apply.
+          if (statusCode == 304) {
+            response.updateCacheHeaders(err.response!);
+            try {
+              await _saveResponse(response, cacheOptions, statusCode: 304);
+            } catch (_) {}
+            handler.resolve(response);
+            return;
+          }
+
+          // Entries past maxStale are dead, even as a fallback.
+          if (!cacheResponse.isStaled()) {
+            handler.resolve(response);
+            return;
+          }
         }
       }
 

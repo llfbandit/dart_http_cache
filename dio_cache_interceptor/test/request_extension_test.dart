@@ -58,4 +58,15 @@ void main() {
       cacheControlReference.join(', '),
     );
   });
+
+  test('getFlattenHeaders is case-insensitive and keeps key case', () {
+    final rq = RequestOptions(
+      path: 'https://foo.com',
+      headers: {'Cache-Control': 'no-cache'},
+    );
+    final headers = rq.getFlattenHeaders();
+
+    expect(headers[cacheControlHeader], equals('no-cache'));
+    expect(headers.keys, equals(['Cache-Control']));
+  });
 }

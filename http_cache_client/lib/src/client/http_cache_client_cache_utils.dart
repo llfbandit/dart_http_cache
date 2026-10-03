@@ -20,8 +20,13 @@ extension _CacheClientUtils on CacheClient {
 
     // Strip validation headers that CacheStrategyFactory injects before
     // forwarding, so the lookup key and the save key stay stable.
-    final headers = Map<String, String>.from(innerRequest.headers)
-      ..removeWhere((key, _) => conditionalRequestHeaders.contains(key));
+    final headers = LinkedHashMap<String, String>(
+      equals: (a, b) => a.toLowerCase() == b.toLowerCase(),
+      hashCode: (key) => key.toLowerCase().hashCode,
+    )..addAll(innerRequest.headers);
+    headers.removeWhere(
+      (key, _) => conditionalRequestHeaders.contains(key.toLowerCase()),
+    );
 
     return request.options.keyBuilder(
       url: innerRequest.url,

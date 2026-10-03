@@ -67,10 +67,9 @@ extension ResponseExtension on Response {
 
     if (disposition != null) {
       for (final value in disposition) {
-        for (final expandedValue in value.split(';')) {
-          if (expandedValue.trim().toLowerCase().contains('attachment')) {
-            return true;
-          }
+        // Only the disposition type counts, not its parameters (e.g. filename).
+        if (value.split(';').first.trim().toLowerCase() == 'attachment') {
+          return true;
         }
       }
     }

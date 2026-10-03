@@ -22,7 +22,9 @@ Future<http.Response> getOk(
             : 200,
         headers: {
           contentTypeHeader: jsonContentType,
-          etagHeader: request.headers.containsKey(ifNoneMatchHeader)
+          etagHeader: request.headers.containsKey('x-err')
+              ? 'err'
+              : request.headers.containsKey(ifNoneMatchHeader)
               ? '5678'
               : '1234',
           ageHeader: request.headers.containsKey(ifNoneMatchHeader)

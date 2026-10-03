@@ -55,10 +55,28 @@ void main() {
           '',
           200,
           request: rq,
-          headers: {'content-disposition': 'foo;attachment'},
+          headers: {'content-disposition': 'attachment; filename=foo'},
         ),
       ).isAttachment(),
       isTrue,
     );
+  });
+
+  test('isAttachment ignores "attachment" in disposition parameters', () {
+    final rq = http.Request('GET', Uri.parse('https://ok.org'));
+    HttpBaseResponse resp(String disposition) => HttpBaseResponse(
+      http.Response(
+        '',
+        200,
+        request: rq,
+        headers: {'content-disposition': disposition},
+      ),
+    );
+
+    expect(
+      resp('inline; filename="attachment-guide.pdf"').isAttachment(),
+      isFalse,
+    );
+    expect(resp('Attachment; filename="guide.pdf"').isAttachment(), isTrue);
   });
 }

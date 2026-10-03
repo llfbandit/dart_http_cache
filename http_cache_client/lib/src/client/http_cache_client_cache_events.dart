@@ -15,37 +15,52 @@ extension _CacheClientEvents on CacheClient {
         return _sendUnstreamedRequest(request);
       }
 
-      final strategy = await CacheStrategyFactory(
-        request: request,
-        cacheResponse: await _loadCacheResponse(
-          request,
-          readHeaders: true,
-          readBody: false,
-        ),
-        cacheOptions: options,
-      ).compute();
+      final hadConditions =
+          request.headers[ifNoneMatchHeader] != null ||
+          request.headers[ifModifiedSinceHeader] != null;
 
-      var cacheResponse = strategy.cacheResponse;
-      if (cacheResponse != null) {
-        // Cache hit
+      final CacheStrategy strategy;
+      try {
+        strategy = await CacheStrategyFactory(
+          request: request,
+          cacheResponse: await _loadCacheResponse(
+            request,
+            readHeaders: true,
+            readBody: false,
+          ),
+          cacheOptions: options,
+        ).compute();
 
-        // Finish reading content from cached response
-        cacheResponse = await cacheResponse.readContent(
-          options,
-          readHeaders: false,
-          readBody: true,
-        );
+        if (strategy.cacheResponse case final hit?) {
+          // Cache hit
 
-        // Update cached response if needed
-        cacheResponse = await _updateCacheResponse(cacheResponse, options);
+          // Finish reading content from cached response
+          var cacheResponse = await hit.readContent(
+            options,
+            readHeaders: false,
+            readBody: true,
+          );
 
-        return cacheResponse.toResponse(request);
+          // Update cached response if needed; a failed write keeps the hit.
+          try {
+            cacheResponse = await _updateCacheResponse(cacheResponse, options);
+          } catch (_) {}
+
+          return cacheResponse.toResponse(request);
+        }
+      } catch (_) {
+        // Cache is best-effort: a store failure falls back to the network.
+        return _sendUnstreamedRequest(request);
       }
 
       // Requests with conditional request if available
       // or requests with given options
-      if (strategy.request is HttpBaseRequest) {
-        return _sendUnstreamedRequest(strategy.request as HttpBaseRequest);
+      if (strategy.request case final HttpBaseRequest conditional) {
+        conditional.cacheConditional =
+            !hadConditions &&
+            (conditional.headers[ifNoneMatchHeader] != null ||
+                conditional.headers[ifModifiedSinceHeader] != null);
+        return _sendUnstreamedRequest(conditional);
       }
     }
 
@@ -60,26 +75,49 @@ extension _CacheClientEvents on CacheClient {
       return response;
     }
 
+    final http.Response? result;
+    try {
+      result = await _cacheResponse(response, request);
+    } catch (_) {
+      // Cache is best-effort: a store failure must not fail a good response.
+      return response;
+    }
+
+    // Our own conditional request got a 304 we can't serve: refetch without it.
+    return result ?? _sendUnstreamedRequest(request.withoutCacheConditions());
+  }
+
+  /// Returns null when a 304 must be refetched without the cache's conditions.
+  Future<http.Response?> _cacheResponse(
+    http.Response response,
+    HttpBaseRequest request,
+  ) async {
     if (request.options.policy == CachePolicy.noCache) {
       // Delete previous potential cached response
       await _getCacheStore(request.options).delete(_getCacheKey(request));
     }
 
     if (response.statusCode == 304) {
-      // Refresh the cached entry's headers from the 304, or pass the bodyless
-      // 304 through untouched when there's no cached entry to update.
-      final cacheResponse = await _loadResponse(request);
-      if (cacheResponse == null) return response;
+      // Refresh the cached entry's headers from the 304. Without a readable
+      // entry, refetch if possible, else pass the bodyless 304 through.
+      http.Response? cacheResponse;
+      try {
+        cacheResponse = await _loadResponse(request);
+      } catch (_) {}
+      if (cacheResponse == null) {
+        return request.canRefetchWithoutConditions ? null : response;
+      }
       response = cacheResponse..updateCacheHeaders(response);
     } else if (isCacheCheckAllowed(response.statusCode, request.options)) {
-      // Update cache response with response header values
-      final cacheResponse = await _loadResponse(request);
-      if (cacheResponse != null) {
-        response = cacheResponse..updateCacheHeaders(response);
-      }
+      // Serve the cached entry as-is: only a 304 may refresh its headers.
+      final cacheResponse = await _loadFallbackResponse(request);
+      if (cacheResponse != null) return cacheResponse;
     }
 
-    await _saveResponse(response, request);
+    // A failed write must still return the merged entry on a 304.
+    try {
+      await _saveResponse(response, request);
+    } catch (_) {}
 
     return response;
   }
@@ -93,12 +131,27 @@ extension _CacheClientEvents on CacheClient {
     }
 
     if (isCacheCheckAllowed(null, request.options)) {
-      final cacheResponse = await _loadResponse(request);
+      // A store failure must not mask the original transport error.
+      final cacheResponse = await _loadFallbackResponse(
+        request,
+      ).catchError((_) => null);
       if (cacheResponse != null) {
         return cacheResponse;
       }
     }
 
     throw exception;
+  }
+
+  /// Loads the cached response for an error fallback, ignoring entries past
+  /// maxStale.
+  Future<http.Response?> _loadFallbackResponse(HttpBaseRequest request) async {
+    final existing = await _loadCacheResponse(
+      request,
+      readHeaders: true,
+      readBody: true,
+    );
+    if (existing == null || existing.isStaled()) return null;
+    return existing.toResponse(request);
   }
 }

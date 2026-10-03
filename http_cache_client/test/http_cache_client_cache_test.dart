@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:http_cache_core/http_cache_core.dart';
 import 'package:test/test.dart';
 
@@ -181,6 +182,22 @@ void main() {
 
     expect(resp.statusCode, equals(200));
     expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    // The 500's validators must not leak into the cached entry.
+    expect((await store.get(key))?.eTag, equals('1234'));
+  });
+
+  test('Fetch hitCacheOnNetworkFailure ignores entry past maxStale', () async {
+    final staleOptions = options.copyWith(
+      maxStale: const Duration(milliseconds: 1),
+      hitCacheOnNetworkFailure: true,
+    );
+    await getException(staleOptions);
+    await Future.delayed(const Duration(milliseconds: 10));
+
+    expect(
+      () => getException(staleOptions, headers: {'x-err': '500'}),
+      throwsA(isA<http.ClientException>()),
+    );
   });
 
   test('Fetch hitCacheOnNetworkFailure valid', () async {
@@ -349,4 +366,128 @@ void main() {
     expect(cached.statusCode, equals(200));
     expect(jsonDecode(cached.body)['path'], equals('/ok'));
   });
+
+  group('store failure', () {
+    test('get throwing falls back to the network', () async {
+      final failing = _FailingStore()..failGet = true;
+      final resp = await getOk(CacheOptions(store: failing));
+      expect(resp.statusCode, equals(200));
+      expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    });
+
+    test('set throwing still returns the response', () async {
+      final failing = _FailingStore()..failSet = true;
+      final resp = await getOk(CacheOptions(store: failing));
+      expect(resp.statusCode, equals(200));
+      expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    });
+
+    test('failed maxStale write still serves the cache hit', () async {
+      final failing = _FailingStore();
+      final forceOptions = CacheOptions(
+        store: failing,
+        policy: CachePolicy.forceCache,
+      );
+      await getOk(forceOptions);
+
+      failing.failSet = true;
+      // x-err would make the network answer 500: a 200 proves a cache hit.
+      final resp = await getOk(
+        forceOptions.copyWith(maxStale: const Duration(minutes: 10)),
+        headers: {'x-err': '500'},
+      );
+      expect(resp.statusCode, equals(200));
+    });
+
+    test('failed write on 304 still returns the cached body', () async {
+      final failing = _FailingStore();
+      final failOptions = CacheOptions(store: failing);
+      await getOk(failOptions);
+
+      failing.failSet = true;
+      final resp = await getOk(failOptions);
+      expect(resp.statusCode, equals(200));
+      expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    });
+
+    test('unreadable entry on 304 refetches without conditions', () async {
+      final failing = _FailingStore();
+      final failOptions = CacheOptions(store: failing);
+      await getOk(failOptions);
+
+      // get #2 builds the conditional request, get #3 merges the 304.
+      failing.failGetAt = 3;
+      final resp = await getOk(failOptions);
+      expect(resp.statusCode, equals(200));
+      expect(resp.request!.headers.containsKey(ifNoneMatchHeader), isFalse);
+      expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    });
+
+    test('entry evicted before a 304 refetches without conditions', () async {
+      final failing = _FailingStore();
+      final failOptions = CacheOptions(store: failing);
+      await getOk(failOptions);
+
+      failing.missGetAt = 3;
+      final resp = await getOk(failOptions);
+      expect(resp.statusCode, equals(200));
+      expect(jsonDecode(resp.body)['path'], equals('/ok'));
+    });
+
+    test('get throwing in error fallback keeps the transport error', () async {
+      final failing = _FailingStore()..failGet = true;
+      expect(
+        () => getException(
+          CacheOptions(store: failing, hitCacheOnNetworkFailure: true),
+          headers: {'x-err': '500'},
+        ),
+        throwsA(isA<http.ClientException>()),
+      );
+    });
+  });
+
+  test('keyBuilder headers are case-insensitive', () async {
+    final keyOptions = options.copyWith(
+      keyBuilder:
+          ({required Uri url, Map<String, String>? headers, Object? body}) =>
+              '${url.path}:${headers?['accept-language']}',
+    );
+    await getException(keyOptions, headers: {'Accept-Language': 'fr'});
+    expect(await store.exists('/exception:fr'), isTrue);
+  });
+
+  test('Mixed-case If-None-Match is stripped before keyBuilder', () async {
+    final keyOptions = options.copyWith(
+      keyBuilder:
+          ({required Uri url, Map<String, String>? headers, Object? body}) =>
+              '${url.path}:${headers?.keys.join(',')}',
+    );
+    await getException(keyOptions, headers: {'If-None-Match': 'abc'});
+    expect(await store.exists('/exception:'), isTrue);
+  });
+}
+
+class _FailingStore extends MemCacheStore {
+  bool failGet = false;
+  bool failSet = false;
+
+  /// 1-based index of the get() call that throws / returns null.
+  int? failGetAt;
+  int? missGetAt;
+  int _getCalls = 0;
+
+  @override
+  Future<CacheResponse?> get(String key) {
+    _getCalls++;
+    if (failGet || _getCalls == failGetAt) {
+      return Future.error(Exception('Store read failure'));
+    }
+    if (_getCalls == missGetAt) return Future.value();
+    return super.get(key);
+  }
+
+  @override
+  Future<void> set(CacheResponse response) => failSet
+      ? Future.error(Exception('Store write failure'))
+      : super.set(response);
 }

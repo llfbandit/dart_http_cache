@@ -246,6 +246,128 @@ void main() {
 
     expect(resp2.statusCode, equals(200));
     expect(resp2.data['path'], equals('/ok'));
+    // The 500's validators must not leak into the cached entry.
+    expect((await store.get(key))?.eTag, equals('1234'));
+  });
+
+  test('Fetch hitCacheOnNetworkFailure ignores entry past maxStale', () async {
+    final staleOptions = options.copyWith(
+      maxStale: const Duration(milliseconds: 1),
+      hitCacheOnNetworkFailure: true,
+    );
+    final url = '${MockHttpClientAdapter.mockBase}/exception';
+    await dio.get(url, options: staleOptions.toOptions());
+    await Future.delayed(const Duration(milliseconds: 10));
+
+    expect(
+      () => dio.get(
+        url,
+        options: Options(extra: staleOptions.toExtra()..['x-err'] = '500'),
+      ),
+      throwsA(isA<DioException>()),
+    );
+  });
+
+  test('Mixed-case request Cache-Control is honoured', () async {
+    final url = '${MockHttpClientAdapter.mockBase}/max-age';
+    await dio.get(url);
+
+    final resp = await dio.get(
+      url,
+      options: Options(headers: {'Cache-Control': 'no-cache'}),
+    );
+    expect(resp.extra[extraFromNetworkKey], isTrue);
+  });
+
+  test('Mixed-case If-None-Match is stripped before keyBuilder', () async {
+    dio.interceptors
+      ..clear()
+      ..add(
+        DioCacheInterceptor(
+          options: CacheOptions(
+            store: store,
+            policy: CachePolicy.forceCache,
+            keyBuilder:
+                ({
+                  required Uri url,
+                  Map<String, String>? headers,
+                  Object? body,
+                }) => '${url.path}:${headers?.keys.join(',')}',
+          ),
+        ),
+      );
+
+    final resp = await dio.get(
+      '${MockHttpClientAdapter.mockBase}/ok-nodirective',
+      options: Options(headers: {'If-None-Match': 'abc'}),
+    );
+    expect(resp.extra[extraCacheKey], equals('/ok-nodirective:'));
+  });
+
+  test('304 in onError serves an entry past maxStale', () async {
+    final staleOptions = options.copyWith(
+      maxStale: const Duration(milliseconds: 1),
+    );
+    final url = '${MockHttpClientAdapter.mockBase}/ok';
+    await dio.get(url, options: staleOptions.toOptions());
+    await Future.delayed(const Duration(milliseconds: 10));
+
+    // Default validateStatus routes the 304 through onError.
+    final resp = await dio.get(
+      url,
+      options: staleOptions.toOptions().copyWith(
+        headers: {'if-none-match': '1234'},
+      ),
+    );
+    expect(resp.statusCode, equals(200));
+    expect(resp.data['path'], equals('/ok'));
+  });
+
+  test('Failed maxStale write still serves the cache hit', () async {
+    final countingStore = _CountingStore(MemCacheStore());
+    final forceOptions = CacheOptions(
+      store: countingStore,
+      policy: CachePolicy.forceCache,
+    );
+    dio.interceptors
+      ..clear()
+      ..add(DioCacheInterceptor(options: forceOptions));
+    final url = '${MockHttpClientAdapter.mockBase}/ok-nodirective';
+    await dio.get(url);
+
+    countingStore.failSet = true;
+    final resp = await dio.get(
+      url,
+      options: forceOptions
+          .copyWith(maxStale: const Duration(minutes: 10))
+          .toOptions(),
+    );
+    expect(resp.extra[extraFromNetworkKey], isFalse);
+  });
+
+  test('keyBuilder headers are case-insensitive', () async {
+    dio.interceptors
+      ..clear()
+      ..add(
+        DioCacheInterceptor(
+          options: CacheOptions(
+            store: store,
+            policy: CachePolicy.forceCache,
+            keyBuilder:
+                ({
+                  required Uri url,
+                  Map<String, String>? headers,
+                  Object? body,
+                }) => '${url.path}:${headers?['accept-language']}',
+          ),
+        ),
+      );
+
+    final resp = await dio.get(
+      '${MockHttpClientAdapter.mockBase}/ok-nodirective',
+      options: Options(headers: {'Accept-Language': 'fr'}),
+    );
+    expect(resp.extra[extraCacheKey], equals('/ok-nodirective:fr'));
   });
 
   test('Fetch hitCacheOnNetworkFailure valid', () async {
@@ -482,7 +604,7 @@ void main() {
 
   group('store exception handling', () {
     test(
-      'store.get() throwing in onRequest rejects with DioException',
+      'store.get() throwing in onRequest falls back to the network',
       () async {
         dio.interceptors.clear();
         dio.interceptors.add(
@@ -491,15 +613,14 @@ void main() {
           ),
         );
 
-        expect(
-          () => dio.get('${MockHttpClientAdapter.mockBase}/ok'),
-          throwsA(isA<DioException>()),
-        );
+        final resp = await dio.get('${MockHttpClientAdapter.mockBase}/ok');
+        expect(resp.statusCode, equals(200));
+        expect(resp.data['path'], equals('/ok'));
       },
     );
 
     test(
-      'store.set() throwing in onResponse rejects with DioException',
+      'store.set() throwing in onResponse still returns the response',
       () async {
         dio.interceptors.clear();
         dio.interceptors.add(
@@ -508,10 +629,9 @@ void main() {
           ),
         );
 
-        expect(
-          () => dio.get('${MockHttpClientAdapter.mockBase}/ok'),
-          throwsA(isA<DioException>()),
-        );
+        final resp = await dio.get('${MockHttpClientAdapter.mockBase}/ok');
+        expect(resp.statusCode, equals(200));
+        expect(resp.data['path'], equals('/ok'));
       },
     );
 
@@ -547,6 +667,8 @@ class _CountingStore implements CacheStore {
 
   final CacheStore _inner;
   int setCount = 0;
+  int getCount = 0;
+  bool failSet = false;
 
   @override
   Future<void> clean({
@@ -570,6 +692,7 @@ class _CountingStore implements CacheStore {
   @override
   Future<void> set(CacheResponse response) {
     setCount++;
+    if (failSet) return Future.error(Exception('Store write failure'));
     return _inner.set(response);
   }
 

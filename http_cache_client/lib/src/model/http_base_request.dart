@@ -27,4 +27,28 @@ class HttpBaseRequest extends BaseRequest {
   }
 
   DateTime get requestDate => _date;
+
+  /// Whether the cache added the conditional headers itself.
+  bool cacheConditional = false;
+
+  /// Whether [withoutCacheConditions] can be called.
+  bool get canRefetchWithoutConditions =>
+      cacheConditional && inner is http.Request;
+
+  /// A copy without the cache's conditional headers.
+  /// Requires [canRefetchWithoutConditions].
+  HttpBaseRequest withoutCacheConditions() {
+    final source = inner as http.Request;
+    final copy = http.Request(source.method, source.url)
+      ..bodyBytes = source.bodyBytes
+      ..headers.addAll(source.headers)
+      ..followRedirects = source.followRedirects
+      ..maxRedirects = source.maxRedirects
+      ..persistentConnection = source.persistentConnection;
+    copy.headers
+      ..remove(ifNoneMatchHeader)
+      ..remove(ifModifiedSinceHeader);
+
+    return HttpBaseRequest(copy, options, DateTime.now());
+  }
 }
