@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:http_cache_client/http_cache_client.dart';
-import 'package:http_cache_core/http_cache_core.dart';
 
 Future<http.Response> getOk(
   CacheOptions options, {

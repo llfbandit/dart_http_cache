@@ -1,3 +1,11 @@
+## 1.1.0
+- feat: `HttpCache` exposes cache steps (`lookup`, `onResponse`, `onError`, `refetch`); `CacheClient` wraps it. Requires `http` 1.5.0.
+- feat: streamed responses, `maxBodySize`, `StreamingCacheStore` support; event streams are never stored.
+- feat: re-export `http_cache_core`.
+- change: `CacheClient.close()` now closes the wrapped client.
+- fix: an aborted request (`RequestAbortedException`) is rethrown, never served from cache.
+- fix: request headers are case-insensitive, store failures are best-effort, the caller's request is never modified, and other revalidation fixes.
+
 ## 1.0.6
 - fix: pass a 304 through without storing when no cached entry exists to update.
 - fix: strip if-none-match/if-modified-since before invoking keyBuilder to keep the cache key stable.

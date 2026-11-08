@@ -1,54 +1,45 @@
+import 'dart:collection';
+
 import 'package:http/http.dart' as http;
 import 'package:http_cache_core/http_cache_core.dart';
 
-/// http.BaseRequest adapter for http_cache_core
+/// http.BaseRequest adapter for http_cache_core.
+///
+/// Header changes made by the cache strategy go to a copy, [inner] is never
+/// modified.
 class HttpBaseRequest extends BaseRequest {
   /// http request implementation
   final http.BaseRequest inner;
 
-  /// CacheOptions to embed for later use
-  final CacheOptions options;
-
-  /// Request generation date
-  final DateTime _date;
-
-  HttpBaseRequest(this.inner, this.options, this._date);
-
   @override
-  Map<String, String> get headers => inner.headers;
+  final Map<String, String> headers;
+
+  HttpBaseRequest(this.inner) : headers = copyHeaders(inner.headers);
 
   @override
   void setHeader(String header, String? value) {
     if (value == null) {
-      inner.headers.remove(header);
+      headers.remove(header);
     } else {
-      inner.headers[header] = value;
+      headers[header] = value;
     }
   }
 
-  DateTime get requestDate => _date;
-
-  /// Whether the cache added the conditional headers itself.
-  bool cacheConditional = false;
-
-  /// Whether [withoutCacheConditions] can be called.
-  bool get canRefetchWithoutConditions =>
-      cacheConditional && inner is http.Request;
-
-  /// A copy without the cache's conditional headers.
-  /// Requires [canRefetchWithoutConditions].
-  HttpBaseRequest withoutCacheConditions() {
-    final source = inner as http.Request;
-    final copy = http.Request(source.method, source.url)
-      ..bodyBytes = source.bodyBytes
-      ..headers.addAll(source.headers)
-      ..followRedirects = source.followRedirects
-      ..maxRedirects = source.maxRedirects
-      ..persistentConnection = source.persistentConnection;
-    copy.headers
-      ..remove(ifNoneMatchHeader)
-      ..remove(ifModifiedSinceHeader);
-
-    return HttpBaseRequest(copy, options, DateTime.now());
+  /// Whether the strategy changed the headers of [inner].
+  bool get hasHeaderChanges {
+    final original = inner.headers;
+    if (original.length != headers.length) return true;
+    for (final MapEntry(:key, :value) in headers.entries) {
+      if (original[key] != value) return true;
+    }
+    return false;
   }
+}
+
+/// Case-insensitive copy of [source], like http.BaseRequest.headers.
+Map<String, String> copyHeaders(Map<String, String> source) {
+  return LinkedHashMap<String, String>(
+    equals: (a, b) => a.toLowerCase() == b.toLowerCase(),
+    hashCode: (key) => key.toLowerCase().hashCode,
+  )..addAll(source);
 }

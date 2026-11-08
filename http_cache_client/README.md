@@ -1,29 +1,17 @@
 [![pub package](https://img.shields.io/pub/v/http_cache_client.svg)](https://pub.dev/packages/http_cache_client)
 [![codecov](https://codecov.io/gh/llfbandit/dart_http_cache/graph/badge.svg?token=QQQIXO7VZI)](https://codecov.io/gh/llfbandit/dart_http_cache)
 
-HTTP cache client with multiple stores respecting HTTP directives (or not).
+HTTP cache for the [http package](https://pub.dev/packages/http), following HTTP directives (or not) with multiple stores.
 
-Also available as interceptor for [dio package](https://pub.dev/packages/dio_cache_interceptor).
+Also available as a [dio interceptor](https://pub.dev/packages/dio_cache_interceptor).
 
-## HTTP directives:
-|                   |                                                           |
-|-------------------|-----------------------------------------------------------|
-| Cache triggers    | ETag                                                      |
-|                   | Last-Modified                                             |
-|                   | Date                                                      |
-| Cache freshness   | Age                                                       |
-|                   | Date                                                      |
-|                   | Expires                                                   |
-|                   | max-age (Cache-Control)                                   |
-|                   | max-stale (Cache-Control)                                 |
-|                   | min-fresh (Cache-Control)                                 |
-|                   | must-revalidate                                           |
-|                   | Request date (added by interceptor)                       |
-|                   | Response date (added by interceptor)                      |
-| Cache commutators | no-cache (Cache-Control)                                  |
-|                   | no-store (Cache-Control request & response)               |
+## HTTP directives
+
+- `Cache-Control` (`max-age`, `max-stale`, `min-fresh`, `must-revalidate`, `no-cache`, `no-store`),
+- `ETag`, `Last-Modified`, `Expires`, `Date` and `Age`.
 
 ## Stores
+
 - __BackupCacheStore__: Combined store with primary and secondary.
 - __DriftCacheStore__: Cache with Drift [Get it](https://pub.dev/packages/http_cache_drift_store).
 - __FileCacheStore__: Cache with file system (Does nothing on web platform) [Get it](https://pub.dev/packages/http_cache_file_store).
@@ -36,67 +24,74 @@ Also available as interceptor for [dio package](https://pub.dev/packages/dio_cac
 
 ## Usage
 
+### As client
+
 ```dart
-import 'package:http_cache_client/http_cache_client.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_cache_client/http_cache_client.dart';
 
-// Global options
-final options = const CacheOptions(
-  // A default store is required for the client.
-  store: MemCacheStore(),
+final options = CacheOptions(store: MemCacheStore());
 
-  // All subsequent fields are optional to get a standard behaviour.
-  
-  // Default.
-  policy: CachePolicy.request,
-  // Returns a previous cached response on error for given status codes.
-  // Defaults to `[]`.
-  hitCacheOnErrorCodes: [500],
-  // Allows to return a cached response on network errors (e.g. offline usage).
-  // Defaults to `false`.
-  hitCacheOnNetworkFailure: true,
-  // Overrides any HTTP directive to delete entry past this duration.
-  // Useful only when origin server has no cache config or custom behaviour is desired.
-  // Defaults to `null`.
-  maxStale: const Duration(days: 7),
-  // Default. Allows 3 cache sets and ease cleanup.
-  priority: CachePriority.normal,
-  // Default. Body and headers encryption with your own algorithm.
-  cipher: null,
-  // Default. Key builder to retrieve requests.
-  keyBuilder: CacheOptions.defaultCacheKeyBuilder,
-  // Default. Allows to cache POST requests.
-  // Assigning a [keyBuilder] is strongly recommended when `true`.
-  allowPostMethod: false,
+final client = CacheClient(
+  http.Client(),
+  options: options,
+  // Optional: per-request options when none are given, null keeps the client ones.
+  optionsFor: (request) => request.url.path.startsWith('/live')
+      ? options.copyWith(policy: CachePolicy.noCache)
+      : null,
 );
 
-// Add cache interceptor with global/default options
-final client = CacheClient(http.Client(), options: options);
+// 200: stored. Next calls are served from the cache, or revalidated (304).
+var response = await client.get(Uri.parse('https://www.foo.com'));
 
-// ...
-
-// Requesting with global options => status(200) => Content is written to cache store.
-var response = await client.get('https://www.foo.com');
-// Requesting with global options => status(304 => 200) => Content is read from cache store.
-response = await client.get('https://www.foo.com');
-
-// Requesting by modifying policy with refresh option
-// for this single request => status(200) => Content is written to cache store
-response = await client.get('https://www.foo.com',
+// Per-request options.
+response = await client.get(
+  Uri.parse('https://www.foo.com'),
   options: options.copyWith(policy: CachePolicy.refresh),
 );
 ```
 
+### As client owner
+
+To own the send (timeouts, cancellation, retries) and still fall back to the stored copy on error, use `HttpCache` steps:
+
+```dart
+final cache = HttpCache(options);
+
+Future<http.StreamedResponse> send(http.BaseRequest request) async {
+  final lookup = await cache.lookup(request);
+  if (lookup.response case final cached?) return cached;
+
+  try {
+    // lookup.request may be a copy with validators, yours is never modified.
+    var response = await cache.onResponse(
+      lookup,
+      await inner.send(lookup.request).timeout(timeout),
+    );
+    // 304 but the cached entry is gone: send the request again.
+    if (cache.refetch(lookup, response) case final retry?) {
+      await response.stream.drain<void>();
+      response = await cache.onResponse(
+        retry,
+        await inner.send(retry.request).timeout(timeout),
+      );
+    }
+    // Read the body here too to fall back on body errors.
+    return response;
+  } catch (e, st) {
+    return await cache.onError(lookup, e) ?? Error.throwWithStackTrace(e, st);
+  }
+}
+```
+
 ## Handling cache with client only
-Follow those [intructions](https://github.com/llfbandit/dart_http_cache/wiki/Handling-cache-with-client-only) if needed.
+Follow those [instructions](https://github.com/llfbandit/dart_http_cache/wiki/Handling-cache-with-client-only) if needed.
 
 ## Options
-`CacheOptions` is widely available on client and on requests to take precedence.  
 
-See [documentation](https://pub.dev/documentation/http_cache_client/latest/http_cache_client/http_cache_client-library.html) for all properties.
+`CacheOptions` is set on the client, and can be overridden per request.
 
-### Encryption
-Optionally, you can encrypt body and headers with your own algorithm via `CacheCipher`.
+See the [API documentation](https://pub.dev/documentation/http_cache_client/latest/http_cache_client/http_cache_client-library.html) for all properties.
 
 ## Features and bugs
 

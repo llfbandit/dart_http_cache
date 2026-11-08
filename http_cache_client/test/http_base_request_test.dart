@@ -7,11 +7,7 @@ void main() {
   test('headerValuesAsList returns null when no header value', () {
     final inner = http.Request('GET', Uri.parse('https://ok.org'));
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     expect(request.headers[cacheControlHeader], isNull);
   });
@@ -20,11 +16,7 @@ void main() {
     final inner = http.Request('GET', Uri.parse('https://ok.org'));
     inner.headers.addAll({cacheControlHeader: 'no-store'});
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     final values = request.headers[cacheControlHeader];
     expect(values, equals('no-store'));
@@ -37,11 +29,7 @@ void main() {
           'id=a3fWa; Max-Age=2592000; Expires=Wed, 21 Oct 2015 07:28:00 GMT',
     });
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     final values = request.headers['set-cookie'];
     expect(values, isNotNull);
@@ -65,11 +53,7 @@ void main() {
       cacheControlHeader: 'no-cache, private,max-age=3600',
     });
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     final values = request.headers[cacheControlHeader];
     expect(values, equals('no-cache, private,max-age=3600'));
@@ -81,11 +65,7 @@ void main() {
       cacheControlHeader: 'no-cache, private,max-age=3600',
     });
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     var values = request.headers[cacheControlHeader];
     expect(values, isNotNull);
@@ -101,11 +81,7 @@ void main() {
       cacheControlHeader: 'no-cache, private,max-age=3600',
     });
 
-    final request = HttpBaseRequest(
-      inner,
-      CacheOptions(store: null),
-      DateTime.now(),
-    );
+    final request = HttpBaseRequest(inner);
 
     var values = request.headers[cacheControlHeader];
     expect(values, equals('no-cache, private,max-age=3600'));
@@ -113,15 +89,5 @@ void main() {
     request.setHeader(cacheControlHeader, 'no-store');
     values = request.headers[cacheControlHeader];
     expect(values, equals('no-store'));
-  });
-
-  test('requestDate returns given date', () {
-    final inner = http.Request('GET', Uri.parse('https://ok.org'));
-
-    final now = DateTime.now();
-
-    final request = HttpBaseRequest(inner, CacheOptions(store: null), now);
-
-    expect(request.requestDate, now);
   });
 }

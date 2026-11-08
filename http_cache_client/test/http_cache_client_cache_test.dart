@@ -410,12 +410,12 @@ void main() {
       expect(jsonDecode(resp.body)['path'], equals('/ok'));
     });
 
-    test('unreadable entry on 304 refetches without conditions', () async {
+    test('unreadable entry on 304 serves the validated entry', () async {
       final failing = _FailingStore();
       final failOptions = CacheOptions(store: failing);
       await getOk(failOptions);
 
-      // get #2 builds the conditional request, get #3 merges the 304.
+      // get #2 builds the conditional request, get #3 would merge the 304.
       failing.failGetAt = 3;
       final resp = await getOk(failOptions);
       expect(resp.statusCode, equals(200));
@@ -423,7 +423,7 @@ void main() {
       expect(jsonDecode(resp.body)['path'], equals('/ok'));
     });
 
-    test('entry evicted before a 304 refetches without conditions', () async {
+    test('entry evicted before a 304 serves the validated entry', () async {
       final failing = _FailingStore();
       final failOptions = CacheOptions(store: failing);
       await getOk(failOptions);
