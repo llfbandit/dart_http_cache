@@ -24,8 +24,8 @@ class DriftCacheStore extends CacheStore {
   /// Log DB statements. Defaults to [false].
   final bool logStatements;
 
-  // Our DB connection
-  final DioCacheDatabase _db;
+  // Our DB connection, (re)opened on demand.
+  DioCacheDatabase? _database;
 
   /// SQLite WASM library path
   final String webSqlite3WasmPath;
@@ -39,17 +39,19 @@ class DriftCacheStore extends CacheStore {
     this.logStatements = false,
     this.webSqlite3WasmPath = 'sqlite3.wasm',
     this.webDriftWorkerPath = 'drift_worker.js',
-  }) : _db = DioCacheDatabase(
-         openDb(
-           databasePath: databasePath,
-           databaseName: databaseName,
-           webSqlite3WasmPath: webSqlite3WasmPath,
-           webDriftWorkerPath: webDriftWorkerPath,
-           logStatements: logStatements,
-         ),
-       ) {
+  }) {
     clean(staleOnly: true);
   }
+
+  DioCacheDatabase get _db => _database ??= DioCacheDatabase(
+    openDb(
+      databasePath: databasePath,
+      databaseName: databaseName,
+      webSqlite3WasmPath: webSqlite3WasmPath,
+      webDriftWorkerPath: webDriftWorkerPath,
+      logStatements: logStatements,
+    ),
+  );
 
   @override
   Future<void> clean({
@@ -112,8 +114,10 @@ class DriftCacheStore extends CacheStore {
   }
 
   @override
-  Future<void> close() {
-    return _db.close();
+  Future<void> close() async {
+    final database = _database;
+    _database = null;
+    await database?.close();
   }
 
   Future<void> _getFromPath(
