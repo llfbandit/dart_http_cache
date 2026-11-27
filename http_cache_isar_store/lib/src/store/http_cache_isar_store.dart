@@ -76,11 +76,11 @@ class IsarCacheStore extends CacheStore {
     Map<String, String?>? queryParams,
   }) async {
     final isar = await _openIsar();
-    final matches = await _getFromPath(pathPattern, queryParams: queryParams);
 
-    await isar.writeTxn(
-      () => isar.caches.deleteAll([for (final r in matches) r.id]),
-    );
+    await isar.writeTxn(() async {
+      final matches = await _getFromPath(pathPattern, queryParams: queryParams);
+      await isar.caches.deleteAll([for (final r in matches) r.id]);
+    });
   }
 
   @override
