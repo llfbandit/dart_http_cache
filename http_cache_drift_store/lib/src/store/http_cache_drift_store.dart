@@ -73,12 +73,11 @@ class DriftCacheStore extends CacheStore {
   Future<void> deleteFromPath(
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-  }) {
-    return _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResult: _db.dioCacheDao.deleteKeys,
-    );
+  }) async {
+    // Same connection for the whole operation, even if close() runs meanwhile.
+    final db = _db;
+    final keys = await _getFromPath(db, pathPattern, queryParams: queryParams);
+    await db.dioCacheDao.deleteKeys(keys);
   }
 
   @override
@@ -96,16 +95,9 @@ class DriftCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final responses = <CacheResponse>[];
-
-    await _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResult: (keys) async =>
-          responses.addAll(await _db.dioCacheDao.getMany(keys)),
-    );
-
-    return responses;
+    final db = _db;
+    final keys = await _getFromPath(db, pathPattern, queryParams: queryParams);
+    return db.dioCacheDao.getMany(keys);
   }
 
   @override
@@ -120,12 +112,12 @@ class DriftCacheStore extends CacheStore {
     await database?.close();
   }
 
-  Future<void> _getFromPath(
+  Future<List<String>> _getFromPath(
+    DioCacheDatabase db,
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-    required Future<void> Function(List<String>) onResult,
   }) async {
-    final cache = _db.dioCacheDao.dioCache;
+    final cache = db.dioCacheDao.dioCache;
 
     final matchesPath = cache.url.regexp(
       pathPattern.pattern,
@@ -136,7 +128,7 @@ class DriftCacheStore extends CacheStore {
     );
 
     final results =
-        await (_db.dioCacheDao.selectOnly(cache)
+        await (db.dioCacheDao.selectOnly(cache)
               ..where(matchesPath)
               ..addColumns([cache.cacheKey, cache.url]))
             .map(
@@ -151,6 +143,6 @@ class DriftCacheStore extends CacheStore {
       (e) => !pathExists(e.value, pathPattern, queryParams: queryParams),
     );
 
-    await onResult(results.map((e) => e.key).toList());
+    return results.map((e) => e.key).toList();
   }
 }
