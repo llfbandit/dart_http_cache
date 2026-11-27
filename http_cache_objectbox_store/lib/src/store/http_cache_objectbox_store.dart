@@ -1,7 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:http_cache_core/http_cache_core.dart';
-// import 'package:objectbox/objectbox.dart';
+// ignore: unnecessary_import
+import 'package:objectbox/objectbox.dart'; // Needed by objectbox_generator to resolve @Entity.
 import 'package:http_cache_objectbox_store/src/store/objectbox.g.dart';
 
 /// A store saving responses using ObjectBox.

@@ -1,3 +1,7 @@
+## 2.2.0
+- feat: Update objectbox to ^6.0.0-rc.1. So we're compatible with the upcoming 6.0.0 stable release.
+- fix: Don't misreport older store unknown status code entry as 304.
+
 ## 2.1.0
 - chore: Min SDK is now 3.8.0.
 - feat: Update objectbox to ^5.0.0.
