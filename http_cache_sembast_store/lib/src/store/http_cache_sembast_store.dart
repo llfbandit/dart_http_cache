@@ -56,7 +56,10 @@ class SembastCacheStore extends CacheStore {
 
   @override
   Future<void> close() async {
-    return await _database?.close();
+    final database = _database ?? await _opening;
+    _database = null;
+    _opening = null;
+    await database?.close();
   }
 
   @override
@@ -81,12 +84,12 @@ class SembastCacheStore extends CacheStore {
     final database = await _openDatabase();
 
     await database.transaction((txn) async {
-      await _getFromPath(
+      final matches = await _getFromPath(
         txn,
         pathPattern,
         queryParams: queryParams,
-        onResponseMatch: (r) => _store.record(r.key).delete(txn),
       );
+      await _store.records([for (final r in matches) r.key]).delete(txn);
     });
   }
 
@@ -112,17 +115,8 @@ class SembastCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final responses = <CacheResponse>[];
     final database = await _openDatabase();
-
-    await _getFromPath(
-      database,
-      pathPattern,
-      queryParams: queryParams,
-      onResponseMatch: (r) => responses.add(r),
-    );
-
-    return responses;
+    return _getFromPath(database, pathPattern, queryParams: queryParams);
   }
 
   @override
@@ -137,15 +131,15 @@ class SembastCacheStore extends CacheStore {
     return resp?.value != null ? CacheResponseExt.fromJson(resp!.value) : null;
   }
 
-  Future<void> _getFromPath(
+  Future<List<CacheResponse>> _getFromPath(
     DatabaseClient client,
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-    required void Function(CacheResponse) onResponseMatch,
   }) async {
-    var results = <RecordSnapshot<String, Map<String, dynamic>>>[];
+    final matches = <CacheResponse>[];
     const limit = 10;
-    int offset = 0;
+    var offset = 0;
+    List<RecordSnapshot<String, Map<String, dynamic>>> results;
 
     do {
       results = await _store.find(
@@ -157,12 +151,14 @@ class SembastCacheStore extends CacheStore {
         final value = CacheResponseExt.fromJson(result.value);
 
         if (pathExists(value.url, pathPattern, queryParams: queryParams)) {
-          onResponseMatch(value);
+          matches.add(value);
         }
       }
 
       offset += limit;
     } while (results.isNotEmpty);
+
+    return matches;
   }
 
   /// Memoized so concurrent callers share one [DatabaseFactory.openDatabase] call.

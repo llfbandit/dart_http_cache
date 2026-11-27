@@ -1,3 +1,7 @@
+## 1.0.2
+- fix: `deleteFromPath` skipped entries when more than 10 were stored.
+- fix: Store can be used again after `close`.
+
 ## 1.0.1
 - fix: don't misreport older store unknown status code entry as 304.
 - fix: Store race condition when cleaning at start.
