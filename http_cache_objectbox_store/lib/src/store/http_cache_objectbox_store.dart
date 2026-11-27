@@ -51,7 +51,9 @@ class ObjectBoxCacheStore extends CacheStore {
 
   @override
   Future<void> close() async {
-    return _store?.close();
+    _store?.close();
+    _store = null;
+    _box = null;
   }
 
   @override
