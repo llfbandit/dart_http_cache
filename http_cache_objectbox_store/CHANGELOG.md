@@ -2,6 +2,7 @@
 - feat: Update objectbox to ^6.0.0-rc.1. So we're compatible with the upcoming 6.0.0 stable release.
 - fix: Don't misreport older store unknown status code entry as 304.
 - fix: Store can be used again after `close`.
+- fix: Persist `max-stale`, `min-fresh` and `must-revalidate` Cache-Control directives.
 
 ## 2.1.0
 - chore: Min SDK is now 3.8.0.

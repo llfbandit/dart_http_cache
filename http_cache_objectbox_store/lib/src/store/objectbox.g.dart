@@ -299,30 +299,32 @@ obx_int.ModelDefinition getObjectBoxModel() {
           fb.StringReader(asciiOptimization: true),
           lazy: false,
         ).vTableGetNullable(buffer, rootOffset, 14);
-        final object =
-            CacheControlBox(
-                id: idParam,
-                maxAge: maxAgeParam,
-                privacy: privacyParam,
-                noCache: noCacheParam,
-                noStore: noStoreParam,
-                other: otherParam,
-              )
-              ..maxStale = const fb.Int64Reader().vTableGetNullable(
-                buffer,
-                rootOffset,
-                16,
-              )
-              ..minFresh = const fb.Int64Reader().vTableGetNullable(
-                buffer,
-                rootOffset,
-                18,
-              )
-              ..mustRevalidate = const fb.BoolReader().vTableGetNullable(
-                buffer,
-                rootOffset,
-                20,
-              );
+        final maxStaleParam = const fb.Int64Reader().vTableGetNullable(
+          buffer,
+          rootOffset,
+          16,
+        );
+        final minFreshParam = const fb.Int64Reader().vTableGetNullable(
+          buffer,
+          rootOffset,
+          18,
+        );
+        final mustRevalidateParam = const fb.BoolReader().vTableGetNullable(
+          buffer,
+          rootOffset,
+          20,
+        );
+        final object = CacheControlBox(
+          id: idParam,
+          maxAge: maxAgeParam,
+          privacy: privacyParam,
+          noCache: noCacheParam,
+          noStore: noStoreParam,
+          other: otherParam,
+          maxStale: maxStaleParam,
+          minFresh: minFreshParam,
+          mustRevalidate: mustRevalidateParam,
+        );
 
         return object;
       },

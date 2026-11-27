@@ -274,6 +274,9 @@ class CacheResponseBox {
       noCache: response.cacheControl.noCache,
       noStore: response.cacheControl.noStore,
       other: response.cacheControl.other,
+      maxStale: response.cacheControl.maxStale,
+      minFresh: response.cacheControl.minFresh,
+      mustRevalidate: response.cacheControl.mustRevalidate,
     );
 
     return result;
@@ -289,6 +292,9 @@ class CacheControlBox {
     this.noCache,
     this.noStore,
     this.other,
+    this.maxStale,
+    this.minFresh,
+    this.mustRevalidate,
   });
 
   @Id()
