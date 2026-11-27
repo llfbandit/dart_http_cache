@@ -39,17 +39,19 @@ class ObjectBoxCacheStore extends CacheStore {
     bool staleOnly = false,
   }) async {
     _openStore().runInTransaction(TxMode.write, () {
-      final query = _box!
-          .query(CacheResponseBox_.priority.lessOrEqual(priorityOrBelow.index))
-          .build();
-      final results = query.find();
-      query.close();
-
-      _remove(
-        staleOnly
-            ? results.where((r) => r.toObject().isStaled()).toList()
-            : results,
+      var condition = CacheResponseBox_.priority.lessOrEqual(
+        priorityOrBelow.index,
       );
+      if (staleOnly) {
+        // Same as CacheResponse.isStaled(), evaluated in DB.
+        condition = condition
+            .and(CacheResponseBox_.maxStale.notNull())
+            .and(CacheResponseBox_.maxStale.lessThanDate(DateTime.now()));
+      }
+
+      final query = _box!.query(condition).build();
+      _remove(query.find());
+      query.close();
 
       _removeOrphanControls();
     });
