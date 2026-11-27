@@ -56,7 +56,10 @@ class SembastCacheStore extends CacheStore {
 
   @override
   Future<void> close() async {
-    final database = _database ?? await _opening;
+    // A failed open leaves nothing to close.
+    final database =
+        _database ??
+        await _opening?.then<Database?>((db) => db, onError: (_) => null);
     _database = null;
     _opening = null;
     await database?.close();
@@ -166,13 +169,11 @@ class SembastCacheStore extends CacheStore {
     final database = _database;
     if (database != null) return database;
 
-    return _opening ??= dbFactory.openDatabase('$storePath/$cacheStore').then((
-      db,
-    ) {
-      _database = db;
-      _opening = null;
-      return db;
-    });
+    // Reset on failure too, so a later call can retry the open.
+    return _opening ??= dbFactory
+        .openDatabase('$storePath/$cacheStore')
+        .then((db) => _database = db)
+        .whenComplete(() => _opening = null);
   }
 }
 
