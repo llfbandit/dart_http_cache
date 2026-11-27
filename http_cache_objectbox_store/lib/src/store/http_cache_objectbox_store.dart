@@ -58,18 +58,11 @@ class ObjectBoxCacheStore extends CacheStore {
 
   @override
   Future<void> delete(String key, {bool staleOnly = false}) async {
-    final box = _openBox();
-    final query = box.query(CacheResponseBox_.key.equals(key)).build();
-    final resp = query.findFirst();
-    query.close();
-
-    if (resp == null) return Future.value();
-
-    if (staleOnly && !resp.toObject().isStaled()) {
-      return Future.value();
-    }
-
-    box.remove(resp.id!);
+    _openBox();
+    _store!.runInTransaction(
+      TxMode.write,
+      () => _deleteKey(key, staleOnly: staleOnly),
+    );
   }
 
   @override
@@ -90,7 +83,7 @@ class ObjectBoxCacheStore extends CacheStore {
     final box = _openBox();
 
     final query = box.query(CacheResponseBox_.key.equals(key)).build();
-    final result = query.findFirst() != null;
+    final result = query.count() > 0;
     query.close();
 
     return result;
@@ -120,9 +113,23 @@ class ObjectBoxCacheStore extends CacheStore {
 
   @override
   Future<void> set(CacheResponse response) async {
-    final box = _openBox();
-    await delete(response.key);
-    box.put(CacheResponseBox.fromObject(response));
+    _openBox();
+    // Synchronous transaction: no interleaving between delete and put.
+    _store!.runInTransaction(TxMode.write, () {
+      _deleteKey(response.key);
+      _box!.put(CacheResponseBox.fromObject(response));
+    });
+  }
+
+  void _deleteKey(String key, {bool staleOnly = false}) {
+    final query = _box!.query(CacheResponseBox_.key.equals(key)).build();
+    final responses = query.find();
+    query.close();
+
+    _box!.removeMany([
+      for (final r in responses)
+        if (!staleOnly || r.toObject().isStaled()) r.id!,
+    ]);
   }
 
   List<CacheResponseBox> _getFromPath(
