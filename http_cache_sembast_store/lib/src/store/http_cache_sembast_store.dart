@@ -56,12 +56,9 @@ class SembastCacheStore extends CacheStore {
 
   @override
   Future<void> close() async {
-    // A failed open leaves nothing to close.
-    final database =
-        _database ??
-        await _opening?.then<Database?>((db) => db, onError: (_) => null);
+    // Don't wait for a pending open: callers already awaiting it would get a closed database.
+    final database = _database;
     _database = null;
-    _opening = null;
     await database?.close();
   }
 
@@ -119,7 +116,11 @@ class SembastCacheStore extends CacheStore {
     Map<String, String?>? queryParams,
   }) async {
     final database = await _openDatabase();
-    return _getFromPath(database, pathPattern, queryParams: queryParams);
+
+    // Transaction: concurrent writes can't shift offsets between pages.
+    return database.transaction(
+      (txn) => _getFromPath(txn, pathPattern, queryParams: queryParams),
+    );
   }
 
   @override
