@@ -34,7 +34,10 @@ class IsarCacheStore extends CacheStore {
     );
 
     if (staleOnly) {
-      query = query.and().maxStaleLessThan(DateTime.now().toUtc());
+      // Null sorts lowest in Isar, so lessThan alone would match it.
+      query = query.and().maxStaleIsNotNull().and().maxStaleLessThan(
+        DateTime.now().toUtc(),
+      );
     }
 
     await isar.writeTxn(() => query.deleteAll());
@@ -59,7 +62,9 @@ class IsarCacheStore extends CacheStore {
     if (result == null) return Future.value();
 
     if (staleOnly) {
-      query = query.and().maxStaleLessThan(DateTime.now().toUtc());
+      query = query.and().maxStaleIsNotNull().and().maxStaleLessThan(
+        DateTime.now().toUtc(),
+      );
     }
 
     await isar.writeTxn(() => query.deleteFirst());
@@ -70,10 +75,11 @@ class IsarCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    return _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResponseMatch: (r) => delete(r.cacheKey),
+    final isar = await _openIsar();
+    final matches = await _getFromPath(pathPattern, queryParams: queryParams);
+
+    await isar.writeTxn(
+      () => isar.caches.deleteAll([for (final r in matches) r.id]),
     );
   }
 
@@ -99,15 +105,8 @@ class IsarCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final responses = <CacheResponse>[];
-
-    await _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResponseMatch: (r) async => responses.add(_mapDataToResponse(r)),
-    );
-
-    return responses;
+    final matches = await _getFromPath(pathPattern, queryParams: queryParams);
+    return matches.map(_mapDataToResponse).toList();
   }
 
   @override
@@ -135,32 +134,30 @@ class IsarCacheStore extends CacheStore {
     );
   }
 
-  Future<void> _getFromPath(
+  Future<List<Cache>> _getFromPath(
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-    required Future<void> Function(Cache) onResponseMatch,
   }) async {
     final isar = await _openIsar();
 
-    var results = <Cache>[];
+    final matches = <Cache>[];
     const limit = 10;
-    int offset = 0;
+    var offset = 0;
+    List<Cache> results;
 
     do {
-      final results = await isar.caches
-          .where()
-          .offset(offset)
-          .limit(limit)
-          .findAll();
+      results = await isar.caches.where().offset(offset).limit(limit).findAll();
 
-      for (final result in results) {
-        if (pathExists(result.url, pathPattern, queryParams: queryParams)) {
-          await onResponseMatch(result);
-        }
-      }
+      matches.addAll(
+        results.where(
+          (r) => pathExists(r.url, pathPattern, queryParams: queryParams),
+        ),
+      );
 
-      offset = offset + limit;
+      offset += limit;
     } while (results.isNotEmpty);
+
+    return matches;
   }
 
   Future<Isar> _openIsar() async {

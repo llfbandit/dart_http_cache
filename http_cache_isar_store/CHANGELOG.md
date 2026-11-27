@@ -1,3 +1,8 @@
+## 3.2.1
+- fix: `clean(staleOnly: true)` (run at startup) deleted entries without `maxStale`.
+- fix: `delete(staleOnly: true)` deleted entries without `maxStale`.
+- fix: `getFromPath`/`deleteFromPath` only scanned the first 10 entries.
+
 ## 3.2.0
 - feat: Update isar_community to 3.4.1.
 
