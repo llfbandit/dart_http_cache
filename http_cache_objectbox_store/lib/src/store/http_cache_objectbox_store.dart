@@ -1,7 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:http_cache_core/http_cache_core.dart';
-// import 'package:objectbox/objectbox.dart';
+// ignore: unnecessary_import
+import 'package:objectbox/objectbox.dart'; // Needed by objectbox_generator to resolve @Entity.
 import 'package:http_cache_objectbox_store/src/store/objectbox.g.dart';
 
 /// A store saving responses using ObjectBox.
@@ -16,16 +17,20 @@ class ObjectBoxCacheStore extends CacheStore {
   /// ObjectBox box instance for [CacheResponseBox]
   Box<CacheResponseBox>? _box;
 
+  /// ObjectBox box instance for [CacheControlBox]
+  Box<CacheControlBox>? _controlBox;
+
   ObjectBoxCacheStore({required this.storePath}) {
     clean(staleOnly: true);
   }
 
-  Box<CacheResponseBox> _openBox() {
-    if (_box == null) {
+  Store _openStore() {
+    if (_store == null) {
       _store = Store(getObjectBoxModel(), directory: '$storePath/cache-api');
       _box = _store!.box<CacheResponseBox>();
+      _controlBox = _store!.box<CacheControlBox>();
     }
-    return _box!;
+    return _store!;
   }
 
   @override
@@ -33,40 +38,39 @@ class ObjectBoxCacheStore extends CacheStore {
     CachePriority priorityOrBelow = CachePriority.high,
     bool staleOnly = false,
   }) async {
-    final box = _openBox();
-
-    final query = box
-        .query(CacheResponseBox_.priority.lessOrEqual(priorityOrBelow.index))
-        .build();
-    final results = query.find();
-    query.close();
-
-    for (final result in results) {
-      if ((staleOnly && result.toObject().isStaled()) || !staleOnly) {
-        box.remove(result.id!);
+    _openStore().runInTransaction(TxMode.write, () {
+      var condition = CacheResponseBox_.priority.lessOrEqual(
+        priorityOrBelow.index,
+      );
+      if (staleOnly) {
+        // Same as CacheResponse.isStaled(), evaluated in DB.
+        condition = condition
+            .and(CacheResponseBox_.maxStale.notNull())
+            .and(CacheResponseBox_.maxStale.lessThanDate(DateTime.now()));
       }
-    }
+
+      final query = _box!.query(condition).build();
+      _remove(query.find());
+      query.close();
+
+      _removeOrphanControls();
+    });
   }
 
   @override
   Future<void> close() async {
-    return _store?.close();
+    _store?.close();
+    _store = null;
+    _box = null;
+    _controlBox = null;
   }
 
   @override
   Future<void> delete(String key, {bool staleOnly = false}) async {
-    final box = _openBox();
-    final query = box.query(CacheResponseBox_.key.equals(key)).build();
-    final resp = query.findFirst();
-    query.close();
-
-    if (resp == null) return Future.value();
-
-    if (staleOnly && !resp.toObject().isStaled()) {
-      return Future.value();
-    }
-
-    box.remove(resp.id!);
+    _openStore().runInTransaction(
+      TxMode.write,
+      () => _deleteKey(key, staleOnly: staleOnly),
+    );
   }
 
   @override
@@ -74,21 +78,17 @@ class ObjectBoxCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final box = _openBox();
-
-    _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResponseMatch: (r) => box.remove(r.id!),
-    );
+    _openStore().runInTransaction(TxMode.write, () {
+      _remove(_getFromPath(pathPattern, queryParams: queryParams));
+    });
   }
 
   @override
   Future<bool> exists(String key) async {
-    final box = _openBox();
+    _openStore();
 
-    final query = box.query(CacheResponseBox_.key.equals(key)).build();
-    final result = query.findFirst() != null;
+    final query = _box!.query(CacheResponseBox_.key.equals(key)).build();
+    final result = query.count() > 0;
     query.close();
 
     return result;
@@ -96,9 +96,9 @@ class ObjectBoxCacheStore extends CacheStore {
 
   @override
   Future<CacheResponse?> get(String key) async {
-    final box = _openBox();
+    _openStore();
 
-    final query = box.query(CacheResponseBox_.key.equals(key)).build();
+    final query = _box!.query(CacheResponseBox_.key.equals(key)).build();
     final resp = query.findFirst();
     query.close();
 
@@ -110,51 +110,94 @@ class ObjectBoxCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final responses = <CacheResponse>[];
+    _openStore();
 
-    _getFromPath(
+    return _getFromPath(
       pathPattern,
       queryParams: queryParams,
-      onResponseMatch: (r) => responses.add(r.toObject()),
-    );
-
-    return responses;
+    ).map((r) => r.toObject()).toList();
   }
 
   @override
   Future<void> set(CacheResponse response) async {
-    final box = _openBox();
-    await delete(response.key);
-    box.put(CacheResponseBox.fromObject(response));
+    // Synchronous transaction: no interleaving between delete and put.
+    _openStore().runInTransaction(TxMode.write, () {
+      _deleteKey(response.key);
+      _box!.put(CacheResponseBox.fromObject(response));
+    });
   }
 
-  void _getFromPath(
+  void _deleteKey(String key, {bool staleOnly = false}) {
+    final query = _box!.query(CacheResponseBox_.key.equals(key)).build();
+    final responses = query.find();
+    query.close();
+
+    _remove(
+      staleOnly
+          ? responses.where((r) => r.toObject().isStaled()).toList()
+          : responses,
+    );
+  }
+
+  /// Removes responses along with their [CacheControlBox] (not cascaded).
+  void _remove(List<CacheResponseBox> responses) {
+    if (responses.isEmpty) return;
+
+    _box!.removeMany([for (final r in responses) r.id!]);
+    _controlBox!.removeMany([
+      for (final r in responses)
+        if (r.cacheControl.targetId != 0) r.cacheControl.targetId,
+    ]);
+  }
+
+  /// Removes [CacheControlBox] entries left by previous versions.
+  void _removeOrphanControls() {
+    // Each response owns exactly one control, so equal counts mean no orphans.
+    if (_controlBox!.count() <= _box!.count()) return;
+
+    final controlQuery = _controlBox!.query().build();
+    final controlIds = controlQuery.findIds();
+    controlQuery.close();
+
+    final orphanIds = <int>[];
+    for (final id in controlIds) {
+      final query = _box!
+          .query(CacheResponseBox_.cacheControl.equals(id))
+          .build();
+      if (query.count() == 0) orphanIds.add(id);
+      query.close();
+    }
+
+    _controlBox!.removeMany(orphanIds);
+  }
+
+  List<CacheResponseBox> _getFromPath(
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-    required void Function(CacheResponseBox) onResponseMatch,
   }) {
-    var results = <CacheResponseBox>[];
+    final matches = <CacheResponseBox>[];
     const limit = 10;
-    int offset = 0;
-
-    final box = _openBox();
+    var offset = 0;
+    List<CacheResponseBox> results;
 
     do {
-      final query = box.query().build()
+      final query = _box!.query().build()
         ..limit = limit
         ..offset = offset;
 
       results = query.find();
       query.close();
 
-      for (final result in results) {
-        if (pathExists(result.url, pathPattern, queryParams: queryParams)) {
-          onResponseMatch.call(result);
-        }
-      }
+      matches.addAll(
+        results.where(
+          (r) => pathExists(r.url, pathPattern, queryParams: queryParams),
+        ),
+      );
 
       offset += limit;
     } while (results.isNotEmpty);
+
+    return matches;
   }
 }
 
@@ -271,6 +314,9 @@ class CacheResponseBox {
       noCache: response.cacheControl.noCache,
       noStore: response.cacheControl.noStore,
       other: response.cacheControl.other,
+      maxStale: response.cacheControl.maxStale,
+      minFresh: response.cacheControl.minFresh,
+      mustRevalidate: response.cacheControl.mustRevalidate,
     );
 
     return result;
@@ -286,6 +332,9 @@ class CacheControlBox {
     this.noCache,
     this.noStore,
     this.other,
+    this.maxStale,
+    this.minFresh,
+    this.mustRevalidate,
   });
 
   @Id()

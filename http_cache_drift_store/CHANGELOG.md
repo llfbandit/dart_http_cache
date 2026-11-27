@@ -1,3 +1,6 @@
+## 7.0.2
+- fix: Store can be used again after `close`.
+
 ## 7.0.1
 - fix: Avoid premature eviction from maxStale second-precision truncation.
 - fix: Rework platform export.

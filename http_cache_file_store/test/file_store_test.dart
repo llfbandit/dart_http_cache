@@ -22,16 +22,7 @@ void main() {
     await store.close();
   });
 
-  test('Empty by default', () async => await emptyByDefault(store));
-  test('Add item', () async => await addItem(store));
-  test('Get item', () async => await getItem(store));
-  test('Delete item', () async => await deleteItem(store));
-  test('Clean', () async => await clean(store));
-  test('Expires', () async => await expires(store));
-  test('LastModified', () async => await lastModified(store));
-  test('pathExists', () => pathExists(store));
-  test('deleteFromPath', () => deleteFromPath(store));
-  test('getFromPath', () => getFromPath(store));
+  commonStoreTests(() => store, persistent: true);
 
   test('Corrupted file', () async {
     await addFooResponse(store, key: 'corrupt');
@@ -48,10 +39,4 @@ void main() {
 
     expect(await store.get('corrupt'), isNull);
   });
-
-  test(
-    'Concurrent access',
-    () async => await concurrentAccess(store),
-    timeout: Timeout(Duration(minutes: 2)),
-  );
 }

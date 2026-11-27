@@ -4,6 +4,35 @@ import 'dart:convert';
 import 'package:http_cache_core/http_cache_core.dart';
 import 'package:test/test.dart';
 
+/// Registers the common [CacheStore] test suite.
+///
+/// [store] is read lazily so it can be created in `setUp`/`setUpAll`.
+/// Set [persistent] when data must survive [CacheStore.close].
+void commonStoreTests(CacheStore Function() store, {required bool persistent}) {
+  test('Empty by default', () => emptyByDefault(store()));
+  test('Add item', () => addItem(store()));
+  test('Get item', () => getItem(store()));
+  test('Delete item', () => deleteItem(store()));
+  test('Clean', () => clean(store()));
+  test('Clean stale only', () => cleanStaleOnly(store()));
+  test('Expires', () => expires(store()));
+  test('LastModified', () => lastModified(store()));
+  test('Cache-Control round trip', () => cacheControlRoundTrip(store()));
+  test('pathExists', () => pathExists(store()));
+  test('deleteFromPath', () => deleteFromPath(store()));
+  test('deleteFromPath many entries', () => deleteFromPathManyEntries(store()));
+  test('getFromPath', () => getFromPath(store()));
+  test(
+    'Concurrent access',
+    () => concurrentAccess(store()),
+    timeout: Timeout(Duration(minutes: 2)),
+  );
+  test('Concurrent set on same key', () => concurrentSetSameKey(store()));
+  if (persistent) {
+    test('Reopen after close', () => reopenAfterClose(store()));
+  }
+}
+
 Future<void> addFooResponse(
   CacheStore store, {
   String key = 'foo',
@@ -168,33 +197,25 @@ Future<void> lastModified(CacheStore store) async {
 Future<void> concurrentAccess(CacheStore store) async {
   final lastModified = 'Wed, 21 Oct 2015 07:28:00 GMT';
 
-  final completer = Completer();
   final max = 3000;
 
-  for (var i = 1; i <= max; i++) {
-    final key = i % 3 == 0 ? 'bar' : 'foo';
-    addFooResponse(store, key: key, lastModified: lastModified).then((value) {
-      store.get(key).then((resp) {
-        if (i % 3 == 0) {
-          store.exists(key).then((value) {
-            if (i == max) completer.complete();
-          });
-        } else if (i % 4 == 0) {
-          store.clean().then((value) {
-            if (i == max) completer.complete();
-          });
-        } else if (i % 5 == 0) {
-          store.delete(key).then((value) {
-            if (i == max) completer.complete();
-          });
-        } else {
-          if (i == max) completer.complete();
-        }
-      });
-    });
-  }
+  // Wait for every operation, so none leaks into the next test.
+  await Future.wait([
+    for (var i = 1; i <= max; i++)
+      () async {
+        final key = i % 3 == 0 ? 'bar' : 'foo';
+        await addFooResponse(store, key: key, lastModified: lastModified);
+        await store.get(key);
 
-  await completer.future;
+        if (i % 3 == 0) {
+          await store.exists(key);
+        } else if (i % 4 == 0) {
+          await store.clean();
+        } else if (i % 5 == 0) {
+          await store.delete(key);
+        }
+      }(),
+  ]);
 }
 
 void pathExists(CacheStore store) {
@@ -312,4 +333,69 @@ Future<void> getFromPath(CacheStore store) async {
     queryParams: {'bar': 'foobar'},
   );
   expect(list.length, 0);
+}
+
+Future<void> deleteFromPathManyEntries(CacheStore store) async {
+  // More entries than a typical paging size.
+  for (var i = 0; i < 25; i++) {
+    await addFooResponse(store, key: 'foo$i');
+  }
+  await store.deleteFromPath(RegExp('https://foo.com'));
+  expect(await store.getFromPath(RegExp('.*')), isEmpty);
+}
+
+Future<void> cacheControlRoundTrip(CacheStore store) async {
+  final cacheControl = CacheControl(
+    maxAge: 10,
+    privacy: 'private',
+    noCache: true,
+    noStore: true,
+    other: ['stale-while-revalidate=30'],
+    maxStale: 20,
+    minFresh: 5,
+    mustRevalidate: true,
+  );
+  await addFooResponse(store, cacheControl: cacheControl);
+
+  final resp = await store.get('foo');
+  expect(resp?.cacheControl.maxAge, 10);
+  expect(resp?.cacheControl.privacy, 'private');
+  expect(resp?.cacheControl.noCache, isTrue);
+  expect(resp?.cacheControl.noStore, isTrue);
+  expect(resp?.cacheControl.other, ['stale-while-revalidate=30']);
+  expect(resp?.cacheControl.maxStale, 20);
+  expect(resp?.cacheControl.minFresh, 5);
+  expect(resp?.cacheControl.mustRevalidate, isTrue);
+}
+
+Future<void> concurrentSetSameKey(CacheStore store) async {
+  await Future.wait([
+    addFooResponse(store),
+    addFooResponse(store),
+    addFooResponse(store),
+  ]);
+  expect(await store.getFromPath(RegExp('.*')), hasLength(1));
+
+  await store.delete('foo');
+  expect(await store.exists('foo'), isFalse);
+}
+
+Future<void> cleanStaleOnly(CacheStore store) async {
+  final past = DateTime.now().subtract(const Duration(days: 1));
+  final future = DateTime.now().add(const Duration(days: 1));
+  await addFooResponse(store, key: 'stale', maxStale: past);
+  await addFooResponse(store, key: 'fresh', maxStale: future);
+  await addFooResponse(store, key: 'noMaxStale');
+
+  await store.clean(staleOnly: true);
+  expect(await store.exists('stale'), isFalse);
+  expect(await store.exists('fresh'), isTrue);
+  expect(await store.exists('noMaxStale'), isTrue);
+}
+
+/// For persistent stores only: data must survive [CacheStore.close].
+Future<void> reopenAfterClose(CacheStore store) async {
+  await addFooResponse(store);
+  await store.close();
+  expect(await store.exists('foo'), isTrue);
 }
