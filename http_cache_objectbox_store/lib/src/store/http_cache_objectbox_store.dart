@@ -79,11 +79,10 @@ class ObjectBoxCacheStore extends CacheStore {
   }) async {
     final box = _openBox();
 
-    _getFromPath(
-      pathPattern,
-      queryParams: queryParams,
-      onResponseMatch: (r) => box.remove(r.id!),
-    );
+    box.removeMany([
+      for (final r in _getFromPath(pathPattern, queryParams: queryParams))
+        r.id!,
+    ]);
   }
 
   @override
@@ -113,15 +112,10 @@ class ObjectBoxCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final responses = <CacheResponse>[];
-
-    _getFromPath(
+    return _getFromPath(
       pathPattern,
       queryParams: queryParams,
-      onResponseMatch: (r) => responses.add(r.toObject()),
-    );
-
-    return responses;
+    ).map((r) => r.toObject()).toList();
   }
 
   @override
@@ -131,14 +125,14 @@ class ObjectBoxCacheStore extends CacheStore {
     box.put(CacheResponseBox.fromObject(response));
   }
 
-  void _getFromPath(
+  List<CacheResponseBox> _getFromPath(
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
-    required void Function(CacheResponseBox) onResponseMatch,
   }) {
-    var results = <CacheResponseBox>[];
+    final matches = <CacheResponseBox>[];
     const limit = 10;
-    int offset = 0;
+    var offset = 0;
+    List<CacheResponseBox> results;
 
     final box = _openBox();
 
@@ -150,14 +144,16 @@ class ObjectBoxCacheStore extends CacheStore {
       results = query.find();
       query.close();
 
-      for (final result in results) {
-        if (pathExists(result.url, pathPattern, queryParams: queryParams)) {
-          onResponseMatch.call(result);
-        }
-      }
+      matches.addAll(
+        results.where(
+          (r) => pathExists(r.url, pathPattern, queryParams: queryParams),
+        ),
+      );
 
       offset += limit;
     } while (results.isNotEmpty);
+
+    return matches;
   }
 }
 

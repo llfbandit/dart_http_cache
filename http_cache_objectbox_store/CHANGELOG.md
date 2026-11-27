@@ -3,6 +3,7 @@
 - fix: Don't misreport older store unknown status code entry as 304.
 - fix: Store can be used again after `close`.
 - fix: Persist `max-stale`, `min-fresh` and `must-revalidate` Cache-Control directives.
+- fix: `deleteFromPath` skipped entries when more than 10 were stored.
 
 ## 2.1.0
 - chore: Min SDK is now 3.8.0.
