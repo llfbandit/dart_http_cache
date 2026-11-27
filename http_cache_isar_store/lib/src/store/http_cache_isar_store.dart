@@ -78,7 +78,11 @@ class IsarCacheStore extends CacheStore {
     final isar = await _openIsar();
 
     await isar.writeTxn(() async {
-      final matches = await _getFromPath(pathPattern, queryParams: queryParams);
+      final matches = await _getFromPath(
+        isar,
+        pathPattern,
+        queryParams: queryParams,
+      );
       await isar.caches.deleteAll([for (final r in matches) r.id]);
     });
   }
@@ -105,7 +109,12 @@ class IsarCacheStore extends CacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final matches = await _getFromPath(pathPattern, queryParams: queryParams);
+    final isar = await _openIsar();
+
+    // Read transaction: concurrent writes can't shift offsets between pages.
+    final matches = await isar.txn(
+      () => _getFromPath(isar, pathPattern, queryParams: queryParams),
+    );
     return matches.map(_mapDataToResponse).toList();
   }
 
@@ -135,11 +144,10 @@ class IsarCacheStore extends CacheStore {
   }
 
   Future<List<Cache>> _getFromPath(
+    Isar isar,
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
-    final isar = await _openIsar();
-
     final matches = <Cache>[];
     const limit = 10;
     var offset = 0;
