@@ -20,8 +20,11 @@ dynamic deserializeContent(ResponseType type, List<int>? content) {
   return switch (type) {
     ResponseType.bytes => content,
     ResponseType.plain => (content != null) ? utf8.decode(content) : null,
+    // Empty body: jsonDecode('') would throw.
     ResponseType.json =>
-      (content != null) ? jsonDecode(utf8.decode(content)) : null,
+      (content != null && content.isNotEmpty)
+          ? jsonDecode(utf8.decode(content))
+          : null,
     _ => throw UnsupportedError('Response type not supported : $type.'),
   };
 }

@@ -1,5 +1,8 @@
 part of 'dio_cache_interceptor.dart';
 
+/// A stored response, with the [StreamingCacheStore] entry it was read from.
+typedef _Cached = ({CacheResponse response, StreamingEntry? streamed});
+
 const String _getMethod = 'GET';
 const String _postMethod = 'POST';
 
@@ -16,8 +19,38 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     return options.store ?? _store;
   }
 
-  /// Check if the callback should not be proceed against HTTP method
-  /// or cancel error type.
+  /// Streaming store usable with [options]: ciphers need the whole content.
+  StreamingCacheStore? _streaming(CacheOptions options) {
+    final store = _getCacheStore(options);
+    return store is StreamingCacheStore && options.cipher == null
+        ? store
+        : null;
+  }
+
+  /// Reads the content of [cached]. Returns null if the store deleted it.
+  Future<_Cached?> _readContent(_Cached cached, CacheOptions options) async {
+    if (cached.streamed case final streamed?) {
+      final body = await _streaming(options)!.readContent(streamed);
+      if (body == null) return null;
+
+      final builder = BytesBuilder(copy: false);
+      await body.forEach(builder.add);
+      return (
+        response: cached.response.copyWith(content: builder.takeBytes()),
+        streamed: streamed,
+      );
+    }
+
+    final read = await cached.response.readContent(
+      options,
+      readHeaders: false,
+      readBody: true,
+    );
+    return (response: read, streamed: null);
+  }
+
+  /// Check if the callback should not be proceed against HTTP method,
+  /// cancel error type or streamed response.
   bool _shouldSkip(
     RequestOptions? request, {
     required CacheOptions options,
@@ -25,6 +58,11 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     DioException? error,
   }) {
     if (error?.type == DioExceptionType.cancel) {
+      return true;
+    }
+
+    // Streamed responses can't be served from cache.
+    if (request?.responseType == ResponseType.stream) {
       return true;
     }
 
@@ -39,42 +77,39 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     return result;
   }
 
-  /// Reads cached response from cache store.
-  Future<CacheResponse?> _loadCacheResponse(
-    RequestOptions request, {
-    required bool readHeaders,
-    required bool readBody,
-  }) async {
+  /// Loads the cached response without its content.
+  Future<_Cached?> _loadCacheResponse(RequestOptions request) async {
     final options = _getCacheOptions(request);
     final cacheKey = _getCacheKey(options, request);
+
+    if (_streaming(options) case final streaming?) {
+      // Content skipped. No cipher: nothing to decode.
+      final entry = await streaming.getHeaders(cacheKey);
+      return entry == null ? null : (response: entry.response, streamed: entry);
+    }
+
     final cacheStore = _getCacheStore(options);
     final response = await cacheStore.get(cacheKey);
-
-    return response?.readContent(
+    final read = await response?.readContent(
       options,
-      readHeaders: readHeaders,
-      readBody: readBody,
-    );
-  }
-
-  /// Reads cached response from cache store and transforms it to Response object.
-  Future<Response?> _loadResponse(RequestOptions request) async {
-    final existing = await _loadCacheResponse(
-      request,
       readHeaders: true,
-      readBody: true,
+      readBody: false,
     );
-
-    // Transform CacheResponse to Response object
-    return existing?.toResponse(request);
+    return read == null ? null : (response: read, streamed: null);
   }
 
   /// Writes cached response to cache store if strategy allows it.
+  ///
+  /// [refreshed]: the entry to update after a 304. Writes the headers only.
   Future<void> _saveResponse(
     Response response,
     CacheOptions cacheOptions, {
     int? statusCode,
+    StreamingEntry? refreshed,
   }) async {
+    final key = _getCacheKey(cacheOptions, response.requestOptions);
+    final streaming = refreshed != null ? _streaming(cacheOptions) : null;
+
     final strategy =
         await CacheStrategyFactory(
           request: DioBaseRequest(response.requestOptions),
@@ -82,15 +117,20 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
           cacheOptions: cacheOptions,
         ).compute(
           cacheResponseBuilder: () => response.toCacheResponse(
-            key: _getCacheKey(cacheOptions, response.requestOptions),
+            key: key,
             options: cacheOptions,
+            withContent: streaming == null,
           ),
         );
 
     final cacheResp = strategy.cacheResponse;
     if (cacheResp != null) {
-      // Store response to cache store
-      await _getCacheStore(cacheOptions).set(cacheResp);
+      // Does nothing if the store deleted or replaced the entry.
+      if (streaming != null) {
+        await streaming.setHeaders(refreshed!, cacheResp);
+      } else {
+        await _getCacheStore(cacheOptions).set(cacheResp);
+      }
 
       // Update extra fields with cache info
       response.extra[extraCacheKey] = cacheResp.key;
@@ -98,40 +138,6 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
           .allowedStatusCodes
           .contains(statusCode);
     }
-  }
-
-  /// Updates cached response if input has maxStale
-  /// This allows to push off deletion of the entry.
-  Future<CacheResponse> _updateCacheResponse(
-    CacheResponse cacheResponse,
-    CacheOptions cacheOptions,
-  ) async {
-    final maxStaleUpdate = cacheOptions.maxStale;
-    if (maxStaleUpdate != null) {
-      final now = DateTime.now().toUtc();
-      final newMaxStale = now.add(maxStaleUpdate);
-
-      // Only persist if the remaining lifetime is less than half the window.
-      // This avoids a full encrypt + store write on every single cache hit.
-      final halfWindow = Duration(
-        microseconds: maxStaleUpdate.inMicroseconds ~/ 2,
-      );
-      final existingMaxStale = cacheResponse.maxStale;
-      final needsWrite =
-          existingMaxStale == null ||
-          existingMaxStale.isBefore(now.add(halfWindow)) ||
-          newMaxStale.isBefore(existingMaxStale);
-
-      cacheResponse = cacheResponse.copyWith(maxStale: newMaxStale);
-
-      if (needsWrite) {
-        await _getCacheStore(
-          cacheOptions,
-        ).set(await cacheResponse.writeContent(cacheOptions));
-      }
-    }
-
-    return cacheResponse;
   }
 
   String _getCacheKey(CacheOptions options, RequestOptions request) {

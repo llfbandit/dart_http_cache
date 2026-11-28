@@ -1,3 +1,8 @@
+## 4.1.0
+- feat: `callResponseInterceptorsOnCacheHit` option (#198).
+- perf: `StreamingCacheStore` support.
+- fix: request headers are case-insensitive, store failures are best-effort, stream responses skip the cache, and other revalidation fixes.
+
 ## 4.0.7
 - perf: skip store write in _updateCacheResponse when maxStale is still half-window fresh
 - fix: remove DioBaseRequest constructor mutation of RequestOptions.headers

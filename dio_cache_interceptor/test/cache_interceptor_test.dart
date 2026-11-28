@@ -140,6 +140,42 @@ void main() {
     expect(resp.extra[extraFromNetworkKey], isTrue);
   });
 
+  group('callResponseInterceptorsOnCacheHit', () {
+    Future<List<bool>> fetchTwice({required bool callOnHit}) async {
+      final seen = <bool>[]; // true = cache hit
+      final forceOptions = options.copyWith(policy: CachePolicy.forceCache);
+      final d = Dio()
+        ..httpClientAdapter = MockHttpClientAdapter()
+        ..interceptors.addAll([
+          // Registered before the cache interceptor on purpose.
+          InterceptorsWrapper(
+            onResponse: (r, h) {
+              seen.add(r.extra[extraFromNetworkKey] == false);
+              h.next(r);
+            },
+          ),
+          DioCacheInterceptor(
+            options: forceOptions,
+            callResponseInterceptorsOnCacheHit: callOnHit,
+          ),
+        ]);
+
+      final url = '${MockHttpClientAdapter.mockBase}/ok-nodirective';
+      expect((await d.get(url)).extra[extraFromNetworkKey], isTrue);
+      expect((await d.get(url)).extra[extraFromNetworkKey], isFalse);
+      d.close();
+      return seen;
+    }
+
+    test('calls response interceptors by default', () async {
+      expect(await fetchTwice(callOnHit: true), equals([false, true]));
+    });
+
+    test('skips response interceptors when disabled', () async {
+      expect(await fetchTwice(callOnHit: false), equals([false]));
+    });
+  });
+
   test('Fetch refresh policy', () async {
     final resp = await dio.get('${MockHttpClientAdapter.mockBase}/ok');
     final key = resp.extra[extraCacheKey];
@@ -304,6 +340,20 @@ void main() {
     expect(resp.extra[extraCacheKey], equals('/ok-nodirective:'));
   });
 
+  test('Stream request ignores a cached entry', () async {
+    final url = '${MockHttpClientAdapter.mockBase}/ok-nodirective';
+    final forceOptions = options.copyWith(policy: CachePolicy.forceCache);
+    await dio.get(url, options: forceOptions.toOptions());
+
+    final resp = await dio.get(
+      url,
+      options: forceOptions.toOptions().copyWith(
+        responseType: ResponseType.stream,
+      ),
+    );
+    expect(resp.data, isA<ResponseBody>());
+  });
+
   test('304 in onError serves an entry past maxStale', () async {
     final staleOptions = options.copyWith(
       maxStale: const Duration(milliseconds: 1),
@@ -343,6 +393,32 @@ void main() {
           .toOptions(),
     );
     expect(resp.extra[extraFromNetworkKey], isFalse);
+  });
+
+  test('Stream request does not read the cache on error', () async {
+    final countingStore = _CountingStore(MemCacheStore());
+    final fallbackOptions = CacheOptions(
+      store: countingStore,
+      hitCacheOnNetworkFailure: true,
+    );
+    dio.interceptors
+      ..clear()
+      ..add(DioCacheInterceptor(options: fallbackOptions));
+    final url = '${MockHttpClientAdapter.mockBase}/exception';
+    await dio.get(url);
+    final getsAfterPrime = countingStore.getCount;
+
+    await expectLater(
+      dio.get(
+        url,
+        options: Options(
+          responseType: ResponseType.stream,
+          extra: fallbackOptions.toExtra()..['x-err'] = '500',
+        ),
+      ),
+      throwsA(isA<DioException>()),
+    );
+    expect(countingStore.getCount, equals(getsAfterPrime));
   });
 
   test('keyBuilder headers are case-insensitive', () async {
@@ -687,7 +763,10 @@ class _CountingStore implements CacheStore {
   Future<bool> exists(String key) => _inner.exists(key);
 
   @override
-  Future<CacheResponse?> get(String key) => _inner.get(key);
+  Future<CacheResponse?> get(String key) {
+    getCount++;
+    return _inner.get(key);
+  }
 
   @override
   Future<void> set(CacheResponse response) {

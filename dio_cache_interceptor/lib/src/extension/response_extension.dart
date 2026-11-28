@@ -6,15 +6,19 @@ import 'package:dio_cache_interceptor/src/utils/content_serialization.dart';
 import 'package:http_cache_core/http_cache_core.dart';
 
 extension ResponseExtension on Response {
+  /// [withContent]: false leaves the content out (header updates only).
   Future<CacheResponse> toCacheResponse({
     required String key,
     required CacheOptions options,
+    bool withContent = true,
   }) async {
     final date = getDateHeaderValue(headers[dateHeader]?.join(','));
     final expires = getExpiresHeaderValue(headers[expiresHeader]?.join(','));
 
     final h = utf8.encode(jsonEncode(headers.map));
-    final content = await serializeContent(requestOptions.responseType, data);
+    final content = withContent
+        ? await serializeContent(requestOptions.responseType, data)
+        : null;
 
     return CacheResponse(
       cacheControl: CacheControl.fromHeader(headers[cacheControlHeader]),
@@ -42,19 +46,10 @@ extension ResponseExtension on Response {
   ///
   /// https://tools.ietf.org/html/rfc7232#section-4.1
   void updateCacheHeaders(Response<dynamic> response) {
-    void updateNonNullHeader(String headerKey) {
-      final values = response.headers[headerKey];
-      if (values != null) headers.map[headerKey] = values;
+    for (final header in revalidationHeaders) {
+      final values = response.headers[header];
+      if (values != null) headers.map[header] = values;
     }
-
-    updateNonNullHeader(cacheControlHeader);
-    updateNonNullHeader(ageHeader);
-    updateNonNullHeader(dateHeader);
-    updateNonNullHeader(etagHeader);
-    updateNonNullHeader(lastModifiedHeader);
-    updateNonNullHeader(expiresHeader);
-    updateNonNullHeader(contentLocationHeader);
-    updateNonNullHeader(varyHeader);
   }
 
   /// Checks if disposition of the response is attachment
