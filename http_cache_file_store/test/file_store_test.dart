@@ -15,7 +15,7 @@ void main() {
   final fooFile = File(path.join(dirPath, CachePriority.normal.name, 'foo'));
 
   setUpAll(() {
-    store = FileCacheStore(dirPath);
+    store = FileCacheStore(dirPath, cleanInterval: null);
   });
 
   setUp(() async {
@@ -152,6 +152,140 @@ void main() {
     expect(await store.exists('foo'), isFalse);
     expect(await store.get('foo'), isNull);
     expect(fooFile.existsSync(), isFalse);
+  });
+
+  group('automatic clean', () {
+    final root = '${Directory.current.path}/test/data/auto_clean';
+    final now = DateTime.now();
+
+    tearDown(() async {
+      final dir = Directory(root);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+
+    /// Folder [name] with a stale entry, and a marker dated [cleaned].
+    Future<String> seed(String name, {DateTime? cleaned}) async {
+      final dir = path.join(root, name);
+      final seeder = FileCacheStore(dir, cleanInterval: null);
+      await addFooResponse(
+        seeder,
+        key: 'stale',
+        maxStale: now.subtract(const Duration(days: 1)),
+      );
+      await seeder.close();
+      if (cleaned != null) {
+        File(path.join(dir, '.cleaned'))
+          ..writeAsBytesSync(const [])
+          ..setLastModifiedSync(cleaned);
+      }
+      return dir;
+    }
+
+    bool hasStale(String dir) =>
+        File(path.join(dir, CachePriority.normal.name, 'stale')).existsSync();
+
+    test('runs once per interval, on a call after a delay', () async {
+      final never = await seed('never');
+      final old = await seed(
+        'old',
+        cleaned: now.subtract(const Duration(days: 2)),
+      );
+      final recent = await seed('recent', cleaned: now);
+      final future = await seed(
+        'future',
+        cleaned: now.add(const Duration(days: 1)),
+      );
+      final disabled = await seed('disabled');
+      final reopened = await seed('reopened');
+      final explicit = await seed('explicit-first');
+      final idle = await seed('idle');
+
+      // Cleaned at once by the app: no automatic clean after.
+      final explicitStore = FileCacheStore(explicit);
+      await explicitStore.clean(staleOnly: true);
+      await addFooResponse(
+        explicitStore,
+        key: 'stale',
+        maxStale: now.subtract(const Duration(days: 1)),
+      );
+
+      // Used again after close: still cleaned.
+      final reopenedStore = FileCacheStore(reopened);
+      await reopenedStore.close();
+
+      final stores = [
+        explicitStore,
+        reopenedStore,
+        FileCacheStore(never),
+        FileCacheStore(old),
+        FileCacheStore(recent),
+        FileCacheStore(future),
+        FileCacheStore(disabled, cleanInterval: null),
+      ];
+      // Never called: never cleaned.
+      stores.add(FileCacheStore(idle));
+      for (final store in stores) {
+        addTearDown(store.close);
+      }
+
+      // The clean starts on a call, once the delay is over.
+      Future<void> callAll() async {
+        for (final store in stores.take(stores.length - 1)) {
+          await store.exists('foo');
+        }
+      }
+
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await callAll();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(hasStale(never), isTrue);
+
+      // Waits for the cleans, without a fixed time.
+      final limit = DateTime.now().add(const Duration(seconds: 15));
+      while ((hasStale(never) ||
+              hasStale(old) ||
+              hasStale(future) ||
+              hasStale(reopened)) &&
+          DateTime.now().isBefore(limit)) {
+        await callAll();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(hasStale(never), isFalse);
+      expect(hasStale(old), isFalse);
+      expect(hasStale(recent), isTrue);
+      expect(hasStale(future), isFalse);
+      expect(hasStale(disabled), isTrue);
+      expect(hasStale(reopened), isFalse);
+      expect(hasStale(explicit), isTrue);
+      expect(hasStale(idle), isTrue);
+
+      final marker = File(path.join(never, '.cleaned'));
+      expect(marker.lastModifiedSync().isAfter(now), isTrue);
+    });
+
+    test('clean() saves the clean date', () async {
+      final dir = await seed('explicit');
+      final s = FileCacheStore(dir, cleanInterval: null);
+      addTearDown(s.close);
+      await s.clean(staleOnly: true);
+
+      expect(hasStale(dir), isFalse);
+      expect(File(path.join(dir, '.cleaned')).existsSync(), isTrue);
+    });
+
+    test('partial clean deletes old temp files, keeps the date', () async {
+      final dir = await seed('partial');
+      final s = FileCacheStore(dir, cleanInterval: null);
+      addTearDown(s.close);
+      final temp = File(path.join(dir, '.tmp', 'orphan'))
+        ..createSync(recursive: true)
+        ..setLastModifiedSync(now.subtract(const Duration(hours: 2)));
+
+      await s.clean(priorityOrBelow: CachePriority.low);
+
+      expect(temp.existsSync(), isFalse);
+      expect(File(path.join(dir, '.cleaned')).existsSync(), isFalse);
+    });
   });
 
   group('while read (Windows file sharing)', () {

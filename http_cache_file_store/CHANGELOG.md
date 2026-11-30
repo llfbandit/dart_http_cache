@@ -1,3 +1,8 @@
+## 3.1.0
+- feat: `cleanInterval` option. Cleans stale entries automatically, once per interval (1 day by default). `null` disables it.
+- perf: creating the store no longer scans the cache files.
+- perf: `clean`, `getFromPath` and `deleteFromPath` list files without blocking.
+
 ## 3.0.0
 - BREAKING: new file format, entries stored by previous versions are dropped once.
 - feat: implements `StreamingCacheStore`.

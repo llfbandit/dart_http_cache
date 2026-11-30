@@ -1,7 +1,10 @@
 import 'package:http_cache_core/http_cache_core.dart';
 
 class FileCacheStore extends CacheStore implements StreamingCacheStore {
-  FileCacheStore(String directory);
+  FileCacheStore(
+    String directory, {
+    Duration? cleanInterval = const Duration(days: 1),
+  });
 
   @override
   Future<StreamingEntry?> getHeaders(String key) => Future.value();

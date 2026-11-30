@@ -42,43 +42,153 @@ const _chunkSize = 256 * 1024;
 class FileCacheStore extends CacheStore implements StreamingCacheStore {
   final Map<CachePriority, Directory> _directories;
   final Directory _tempDir;
+  final File _marker;
+  final Duration? _cleanInterval;
   final Map<String, Lock> _locks = {};
+
+  /// Automatic clean starts on the first call after this time.
+  /// No timer: it would keep a Dart program running.
+  DateTime? _cleanDueAt;
+  Future<void>? _autoClean;
+  var _closed = false;
+
+  /// Temp file names of open sinks: never cleared.
+  final Set<String> _openTemps = {};
 
   static final _random = Random.secure();
 
-  FileCacheStore(String directory)
-    : _directories = _genDirectories(directory),
-      _tempDir = Directory(path.join(directory, '.tmp')) {
-    // Also removes corrupted, hidden and older format entries.
-    unawaited(clean(staleOnly: true).catchError((_) {}));
-    _clearTemp();
+  /// Wait before an automatic clean: leaves the app start alone.
+  static const _cleanDelay = Duration(seconds: 5);
+
+  /// Creates a store in [directory].
+  ///
+  /// It removes stale, hidden and corrupted entries at most once per
+  /// [cleanInterval]. The clean starts on a call, the first one at least a few
+  /// seconds after creation.
+  /// Set it to null to disable this, then call [clean] yourself.
+  ///
+  /// [close] stops a running automatic clean.
+  FileCacheStore(
+    String directory, {
+    Duration? cleanInterval = const Duration(days: 1),
+  }) : assert(cleanInterval == null || cleanInterval > Duration.zero),
+       _directories = _genDirectories(directory),
+       _tempDir = Directory(path.join(directory, '.tmp')),
+       _marker = File(path.join(directory, '.cleaned')),
+       _cleanInterval = cleanInterval {
+    if (cleanInterval != null) unawaited(_scheduleClean());
   }
 
+  /// Also deletes temp files older than one hour, left by interrupted writes.
   @override
   Future<void> clean({
     CachePriority priorityOrBelow = CachePriority.high,
     bool staleOnly = false,
+  }) {
+    return _clean(priorityOrBelow, staleOnly, stopOnClose: false);
+  }
+
+  Future<void> _clean(
+    CachePriority priorityOrBelow,
+    bool staleOnly, {
+    required bool stopOnClose,
   }) async {
-    for (var index = 0; index <= priorityOrBelow.index; ++index) {
-      final directory = _directories[CachePriority.values[index]]!;
+    final full = priorityOrBelow == CachePriority.high;
+    final dueAt = _cleanDueAt;
+    if (full) _cleanDueAt = null;
+    var stopped = false;
 
-      if (!await directory.exists()) continue;
+    try {
+      // Listed before deleting: macOS may skip entries deleted while listing.
+      final files = await _files(priorityOrBelow).toList();
+      for (final file in files) {
+        if (stopOnClose && _closed) {
+          stopped = true;
+          return;
+        }
 
-      final fseList = directory.listSync(followLinks: false);
-      for (final fse in fseList) {
-        if (fse is File) {
-          final key = path.basename(fse.path);
+        await _synchronized(path.basename(file.path), () async {
+          await _deleteFile(file, staleOnly: staleOnly);
+        });
+      }
 
-          await _synchronized(key, () async {
-            await _deleteFile(fse, staleOnly: staleOnly);
-          });
+      await _clearTemp();
+      if (full) await _touchMarker();
+    } finally {
+      // Next clean for long-running apps, also after a failure.
+      final interval = _cleanInterval;
+      if (full && interval != null) {
+        if (stopped) {
+          // Stopped by close(), no other full clean done: still due.
+          _cleanDueAt ??= dueAt;
+        } else {
+          _cleanDueAt = DateTime.now().add(interval);
         }
       }
     }
   }
 
+  /// Entry files of [priorityOrBelow] and lower priorities, listed lazily.
+  Stream<File> _files(CachePriority priorityOrBelow) async* {
+    for (var index = 0; index <= priorityOrBelow.index; ++index) {
+      final directory = _directories[CachePriority.values[index]]!;
+      if (!await directory.exists()) continue;
+
+      await for (final fse in directory.list(followLinks: false)) {
+        if (fse is File) yield fse;
+      }
+    }
+  }
+
+  /// Plans the automatic clean one interval after the last one,
+  /// a few seconds after creation at the earliest.
+  Future<void> _scheduleClean() async {
+    final earliest = DateTime.now().add(_cleanDelay);
+    _cleanDueAt = earliest;
+
+    var last = DateTime.fromMillisecondsSinceEpoch(0); // Never cleaned.
+    try {
+      last = await _marker.lastModified();
+    } catch (_) {
+      // Missing marker.
+    }
+
+    // A date in the future means the clock moved back: keep the earliest.
+    if (!last.isBefore(DateTime.now())) return;
+    final next = last.add(_cleanInterval!);
+    // Not changed meanwhile by a full clean.
+    if (next.isAfter(earliest) && _cleanDueAt == earliest) _cleanDueAt = next;
+  }
+
+  /// Starts the automatic clean when due. Does not wait for it.
+  /// Call it first in each public method that reads or writes entries.
+  void _startDueClean() {
+    final dueAt = _cleanDueAt;
+    if (dueAt == null || DateTime.now().isBefore(dueAt)) return;
+    // One at a time: close() waits for this one only.
+    if (_autoClean != null) return;
+
+    _autoClean = _clean(
+      CachePriority.high,
+      true,
+      stopOnClose: true,
+    ).catchError((_) {}).whenComplete(() => _autoClean = null);
+  }
+
+  /// Saves the clean date as the marker modification time.
+  /// Fails without a store folder: nothing to clean then.
+  Future<void> _touchMarker() async {
+    try {
+      await _marker.writeAsBytes(const []);
+      // Rewriting an empty file may keep its date on some file systems.
+      await _marker.setLastModified(DateTime.now());
+    } catch (_) {}
+  }
+
   @override
   Future<void> delete(String key, {bool staleOnly = false}) async {
+    _startDueClean();
+
     return _synchronized(
       key,
       () async => _deleteFile(await _findFile(key), staleOnly: staleOnly),
@@ -90,6 +200,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) async {
+    _startDueClean();
+
     final responses = await _collect(
       pathPattern,
       queryParams,
@@ -103,6 +215,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<bool> exists(String key) async {
+    _startDueClean();
+
     return _synchronized(key, () async {
       return await _read(await _findFile(key), withContent: false) != null;
     });
@@ -110,6 +224,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<CacheResponse?> get(String key) async {
+    _startDueClean();
+
     return _synchronized(key, () async {
       return (await _read(await _findFile(key), withContent: true))?.response;
     });
@@ -117,6 +233,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<StreamingEntry?> getHeaders(String key) async {
+    _startDueClean();
+
     return _synchronized(key, () async {
       final file = await _findFile(key);
       final stored = await _read(file, withContent: false);
@@ -130,11 +248,15 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
     RegExp pathPattern, {
     Map<String, String?>? queryParams,
   }) {
+    _startDueClean();
+
     return _collect(pathPattern, queryParams, withContent: true);
   }
 
   @override
   Future<Stream<List<int>>?> readContent(StreamingEntry entry) async {
+    _startDueClean();
+
     final version = _versionOf(entry);
     final id = version.id;
     final key = entry.response.key;
@@ -151,6 +273,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<void> set(CacheResponse response) async {
+    _startDueClean();
+
     // Writes a temp file, then renames it: readers never see a partial file.
     final (temp, raf) = await _openTemp(response.key);
     try {
@@ -171,6 +295,8 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<bool> setHeaders(StreamingEntry entry, CacheResponse response) {
+    _startDueClean();
+
     final id = _idOf(entry);
     final key = entry.response.key;
     assert(response.key == key, 'setHeaders: key mismatch');
@@ -260,13 +386,17 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
   @override
   Future<CacheContentSink> openWrite(CacheResponse response) async {
+    _startDueClean();
+
     // Written aside, then moved in place on commit.
     final (temp, raf) = await _openTemp(response.key);
+    _openTemps.add(path.basename(temp.path));
     final id = _newId();
     try {
       // Content size filled on commit.
       await raf.writeFrom(_header(id, -1));
     } catch (_) {
+      _openTemps.remove(path.basename(temp.path));
       await _closeAndDelete(raf, temp);
       rethrow;
     }
@@ -274,9 +404,13 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
     return _FileContentSink(this, response, id, temp, raf);
   }
 
+  /// Stops a pending or running automatic clean.
   @override
-  Future<void> close() {
-    return Future.value();
+  Future<void> close() async {
+    _closed = true;
+    await _autoClean;
+    // The store can be used again.
+    _closed = false;
   }
 
   Future<T> _synchronized<T>(
@@ -380,26 +514,16 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
   }) async {
     final responses = <CacheResponse>[];
 
-    for (final priority in CachePriority.values) {
-      final directory = _directories[priority]!;
-
-      if (!await directory.exists()) continue;
-
-      final fseList = directory.listSync(followLinks: false);
-      for (final fse in fseList) {
-        if (fse is File) {
-          final key = path.basename(fse.path);
-
-          await _synchronized(key, () async {
-            final resp = (await _read(fse, withContent: withContent))?.response;
-            if (resp != null) {
-              if (pathExists(resp.url, pathPattern, queryParams: queryParams)) {
-                responses.add(resp);
-              }
-            }
-          });
+    // Listed before reading: _read and auto-clean may delete files.
+    final files = await _files(CachePriority.high).toList();
+    for (final file in files) {
+      await _synchronized(path.basename(file.path), () async {
+        final resp = (await _read(file, withContent: withContent))?.response;
+        if (resp != null &&
+            pathExists(resp.url, pathPattern, queryParams: queryParams)) {
+          responses.add(resp);
         }
-      }
+      });
     }
 
     return responses;
@@ -611,8 +735,12 @@ class FileCacheStore extends CacheStore implements StreamingCacheStore {
 
       // Leave recent ones: they may be written by another store instance.
       final limit = DateTime.now().subtract(const Duration(hours: 1));
-      await for (final fse in _tempDir.list(followLinks: false)) {
-        if (fse is File && (await fse.lastModified()).isBefore(limit)) {
+      // Listed before deleting, as in _clean.
+      final entries = await _tempDir.list(followLinks: false).toList();
+      for (final fse in entries) {
+        if (fse is File &&
+            !_openTemps.contains(path.basename(fse.path)) &&
+            (await fse.lastModified()).isBefore(limit)) {
           try {
             await fse.delete();
           } catch (_) {}
@@ -927,6 +1055,8 @@ class _FileContentSink implements CacheContentSink {
     } catch (_) {
       await FileCacheStore._closeAndDelete(_raf, _temp);
       rethrow;
+    } finally {
+      _store._openTemps.remove(path.basename(_temp.path));
     }
   }
 
@@ -939,6 +1069,7 @@ class _FileContentSink implements CacheContentSink {
       await _pending;
     } catch (_) {}
     await FileCacheStore._closeAndDelete(_raf, _temp);
+    _store._openTemps.remove(path.basename(_temp.path));
   }
 
   void _checkOpen() {
