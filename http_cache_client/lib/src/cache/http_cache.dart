@@ -597,7 +597,8 @@ class HttpCache {
   bool _shouldSkip(String method, CacheOptions options) {
     final rqMethod = method.toUpperCase();
     if (rqMethod == 'GET') return false;
-    return !(options.allowPostMethod && rqMethod == 'POST');
+    if (options.allowPostMethod && rqMethod == 'POST') return false;
+    return !(options.allowQueryMethod && rqMethod == 'QUERY');
   }
 
   CacheStore _store(CacheOptions options) =>

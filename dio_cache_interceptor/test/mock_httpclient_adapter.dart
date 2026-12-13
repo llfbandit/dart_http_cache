@@ -62,6 +62,7 @@ class MockHttpClientAdapter implements HttpClientAdapter {
           },
         );
       case '/post':
+      case '/query':
         return ResponseBody.fromString(
           jsonEncode({'path': uri.path}),
           200,

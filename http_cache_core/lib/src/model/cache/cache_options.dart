@@ -62,6 +62,12 @@ class CacheOptions {
   /// bodies share an entry: assign a body-aware [keyBuilder] when `true`.
   final bool allowPostMethod;
 
+  /// allow QUERY method request (RFC 10008) to be cached.
+  ///
+  /// The default [keyBuilder] uses the URL only, so QUERYs with different
+  /// bodies share an entry: assign a body-aware [keyBuilder] when `true`.
+  final bool allowQueryMethod;
+
   // UUID helper to mark requests.
   static final _uuid = Uuid();
 
@@ -74,6 +80,7 @@ class CacheOptions {
     this.priority = CachePriority.normal,
     this.cipher,
     this.allowPostMethod = false,
+    this.allowQueryMethod = false,
     required this.store,
   });
 
@@ -96,6 +103,7 @@ class CacheOptions {
     CacheStore? store,
     CacheCipher? cipher,
     bool? allowPostMethod,
+    bool? allowQueryMethod,
   }) {
     return CacheOptions(
       policy: policy ?? this.policy,
@@ -108,6 +116,7 @@ class CacheOptions {
       store: store ?? this.store,
       cipher: cipher ?? this.cipher,
       allowPostMethod: allowPostMethod ?? this.allowPostMethod,
+      allowQueryMethod: allowQueryMethod ?? this.allowQueryMethod,
     );
   }
 }

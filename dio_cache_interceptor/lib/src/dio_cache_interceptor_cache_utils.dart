@@ -5,6 +5,7 @@ typedef _Cached = ({CacheResponse response, StreamingEntry? streamed});
 
 const String _getMethod = 'GET';
 const String _postMethod = 'POST';
+const String _queryMethod = 'QUERY';
 
 extension _DioCacheInterceptorUtils on DioCacheInterceptor {
   /// Gets cache options from given [request]
@@ -71,10 +72,11 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     }
 
     final rqMethod = request?.method.toUpperCase();
-    var result = (rqMethod != _getMethod);
-    result &= (!options.allowPostMethod || rqMethod != _postMethod);
+    if (rqMethod == _getMethod) return false;
+    if (options.allowPostMethod && rqMethod == _postMethod) return false;
+    if (options.allowQueryMethod && rqMethod == _queryMethod) return false;
 
-    return result;
+    return true;
   }
 
   /// Loads the cached response without its content.

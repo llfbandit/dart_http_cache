@@ -411,6 +411,31 @@ void main() {
     expect(dates.map((e) => e.value), ['new']);
   });
 
+  test('QUERY is cached only with allowQueryMethod', () async {
+    for (final allow in [false, true]) {
+      final inner = _StreamClient(
+        (rq) async => _streamed(
+          rq,
+          Stream.value(utf8.encode('body')),
+          headers: {'cache-control': 'max-age=600'},
+        ),
+      );
+      final client = CacheClient(
+        inner,
+        options: options.copyWith(allowQueryMethod: allow),
+      );
+
+      Future<void> query() async {
+        final rq = http.Request('QUERY', url)..body = 'q';
+        await (await client.send(rq)).stream.drain<void>();
+      }
+
+      await query();
+      await query();
+      expect(inner.sent, hasLength(allow ? 1 : 2), reason: 'allow=$allow');
+    }
+  });
+
   test('POST body not decodable is sent uncached', () async {
     final inner = _StreamClient(
       (rq) async => _streamed(rq, Stream.value(utf8.encode('body'))),

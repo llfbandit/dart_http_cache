@@ -214,6 +214,29 @@ void main() {
     expect(resp.extra[extraCacheKey], isNotNull);
   });
 
+  test('Fetch query skip request', () async {
+    final resp = await dio.request(
+      '${MockHttpClientAdapter.mockBase}/query',
+      options: Options(method: 'QUERY'),
+    );
+    expect(resp.statusCode, equals(200));
+    expect(resp.extra[extraCacheKey], isNull);
+  });
+
+  test('Fetch query doesn\'t skip request', () async {
+    final resp = await dio.request(
+      '${MockHttpClientAdapter.mockBase}/query',
+      options: Options(
+        method: 'QUERY',
+        extra: options.copyWith(allowQueryMethod: true).toExtra(),
+      ),
+    );
+
+    expect(resp.statusCode, equals(200));
+    expect(resp.data['path'], equals('/query'));
+    expect(resp.extra[extraCacheKey], isNotNull);
+  });
+
   test('Fetch hitCacheOnErrorCodes 500', () async {
     var resp = await dio.get('${MockHttpClientAdapter.mockBase}/ok');
     final key = resp.extra[extraCacheKey];

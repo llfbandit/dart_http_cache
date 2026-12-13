@@ -15,6 +15,7 @@ void main() {
       expect(cacheOptions.store, isNotNull);
       expect(cacheOptions.cipher, isNull);
       expect(cacheOptions.allowPostMethod, false);
+      expect(cacheOptions.allowQueryMethod, false);
     });
 
     test('should create an instance with custom values', () {
@@ -27,6 +28,7 @@ void main() {
         priority: CachePriority.high,
         store: customStore,
         allowPostMethod: true,
+        allowQueryMethod: true,
       );
 
       expect(cacheOptions.policy, CachePolicy.request);
@@ -36,6 +38,7 @@ void main() {
       expect(cacheOptions.priority, CachePriority.high);
       expect(cacheOptions.store, customStore);
       expect(cacheOptions.allowPostMethod, true);
+      expect(cacheOptions.allowQueryMethod, true);
     });
 
     test('copyWith should create a new instance with updated values', () {

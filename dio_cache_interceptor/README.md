@@ -67,6 +67,9 @@ final options = const CacheOptions(
   // Default. Allows to cache POST requests.
   // Assigning a [keyBuilder] is strongly recommended when `true`.
   allowPostMethod: false,
+  // Default. Allows to cache QUERY requests (RFC 10008).
+  // Assigning a [keyBuilder] that includes the body is strongly recommended when `true`.
+  allowQueryMethod: false,
 );
 
 // Add cache interceptor with global/default options
