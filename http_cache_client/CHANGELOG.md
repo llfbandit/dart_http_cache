@@ -1,3 +1,6 @@
+## 1.2.0
+- feat: QUERY requests (RFC 10008) are cached like GET. The key includes the body; bodies it can't read are sent uncached (#199).
+
 ## 1.1.0
 - feat: `HttpCache` exposes cache steps (`lookup`, `onResponse`, `onError`, `refetch`); `CacheClient` wraps it. Requires `http` 1.5.0.
 - feat: streamed responses, `maxBodySize`, `StreamingCacheStore` support; event streams are never stored.

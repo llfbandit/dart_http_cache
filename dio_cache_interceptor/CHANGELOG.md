@@ -1,3 +1,6 @@
+## 4.2.0
+- feat: QUERY requests (RFC 10008) are cached like GET. The key includes the body; bodies it can't read are sent uncached (#199).
+
 ## 4.1.0
 - feat: `callResponseInterceptorsOnCacheHit` option (#198).
 - perf: `StreamingCacheStore` support.

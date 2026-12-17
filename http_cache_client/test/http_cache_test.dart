@@ -411,6 +411,63 @@ void main() {
     expect(dates.map((e) => e.value), ['new']);
   });
 
+  group('QUERY', () {
+    late _StreamClient inner;
+    late CacheClient client;
+
+    setUp(() {
+      inner = _StreamClient(
+        (rq) async => _streamed(
+          rq,
+          Stream.value(utf8.encode('body')),
+          headers: {cacheControlHeader: 'max-age=600'},
+        ),
+      );
+      client = CacheClient(inner, options: options);
+    });
+
+    Future<void> send(http.BaseRequest rq) async =>
+        (await client.send(rq)).stream.drain<void>();
+
+    Future<void> query(String body) =>
+        send(http.Request('QUERY', url)..body = body);
+
+    test('is cached by body', () async {
+      await query('a');
+      await query('a');
+      expect(inner.sent, hasLength(1));
+
+      await query('b');
+      expect(inner.sent, hasLength(2));
+    });
+
+    test('does not share the GET entry', () async {
+      await client.get(url);
+      await query('');
+      expect(inner.sent, hasLength(2));
+    });
+
+    test('binary body is cached', () async {
+      for (var i = 0; i < 2; i++) {
+        await send(
+          http.Request('QUERY', url)
+            ..headers[contentTypeHeader] = 'application/cbor'
+            ..bodyBytes = [0xa1, 0xff],
+        );
+      }
+      expect(inner.sent, hasLength(1));
+    });
+
+    test('streamed body is sent uncached', () async {
+      for (var i = 0; i < 2; i++) {
+        final rq = http.StreamedRequest('QUERY', url);
+        unawaited(rq.sink.close());
+        await send(rq);
+      }
+      expect(inner.sent, hasLength(2));
+    });
+  });
+
   test('POST body not decodable is sent uncached', () async {
     final inner = _StreamClient(
       (rq) async => _streamed(rq, Stream.value(utf8.encode('body'))),

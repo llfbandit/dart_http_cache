@@ -48,7 +48,7 @@ final class CacheLookup {
        _validated = validated ?? streamed?.response,
        _streamed = streamed;
 
-  /// Whether the cache handles this request at all (method allowed).
+  /// Whether the cache handles this request at all.
   bool get isCacheable => _key != null;
 }
 
@@ -97,29 +97,17 @@ class HttpCache {
     final opts = options ?? this.options;
     final requestDate = DateTime.now();
 
-    if (_shouldSkip(request.method, opts)) {
-      return CacheLookup._(
-        request: request,
-        options: opts,
-        original: request,
-        requestDate: requestDate,
-        key: null,
-      );
-    }
+    // A streamed body is unknown here.
+    final rq = request is http.Request ? request : null;
+    final key = requestCacheKey(
+      opts,
+      method: request.method,
+      url: request.url,
+      headers: () => copyHeaders(request.headers),
+      body: () => rq?.body,
+      content: () => rq?.bodyBytes,
+    );
 
-    final String key;
-    try {
-      key = _cacheKey(request, opts);
-    } on FormatException {
-      // Body not decodable with its encoding: send it uncached.
-      return CacheLookup._(
-        request: request,
-        options: opts,
-        original: request,
-        requestDate: requestDate,
-        key: null,
-      );
-    }
     CacheLookup send(
       http.BaseRequest toSend, {
       CacheResponse? validated,
@@ -134,9 +122,10 @@ class HttpCache {
       streamed: streamed,
     );
 
-    // Early ends if policy does not require cache lookup.
-    if (opts.policy != CachePolicy.request &&
-        opts.policy != CachePolicy.forceCache) {
+    // Early ends if not cacheable or policy does not require cache lookup.
+    if (key == null ||
+        opts.policy != CachePolicy.request &&
+            opts.policy != CachePolicy.forceCache) {
       return send(request);
     }
 
@@ -594,28 +583,8 @@ class HttpCache {
         type.split(';').first.trim().toLowerCase() == 'text/event-stream';
   }
 
-  bool _shouldSkip(String method, CacheOptions options) {
-    final rqMethod = method.toUpperCase();
-    if (rqMethod == 'GET') return false;
-    return !(options.allowPostMethod && rqMethod == 'POST');
-  }
-
   CacheStore _store(CacheOptions options) =>
       options.store ?? this.options.store!;
-
-  String _cacheKey(http.BaseRequest request, CacheOptions options) {
-    // Ignore caller validators so the key stays stable across revalidations.
-    final headers = copyHeaders(request.headers)
-      ..removeWhere(
-        (key, _) => conditionalRequestHeaders.contains(key.toLowerCase()),
-      );
-
-    return options.keyBuilder(
-      url: request.url,
-      headers: headers,
-      body: request is http.Request ? request.body : null,
-    );
-  }
 
   Future<CacheResponse?> _loadCacheResponse(
     String key,

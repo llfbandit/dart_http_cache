@@ -1,3 +1,6 @@
+## 1.3.0
+- feat: `requestCacheKey`, shared by adapters: allowed methods, and QUERY (RFC 10008) keys with the body.
+
 ## 1.2.0
 - feat: optional `StreamingCacheStore` interface to stream entry contents.
 - feat: `touchMaxStale` and `revalidationHeaders`, shared by adapters.

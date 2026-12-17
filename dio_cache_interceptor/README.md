@@ -64,7 +64,7 @@ final options = const CacheOptions(
   cipher: null,
   // Default. Key builder to retrieve requests.
   keyBuilder: CacheOptions.defaultCacheKeyBuilder,
-  // Default. Allows to cache POST requests.
+  // Default. Allows to cache POST requests (GET and QUERY are always allowed).
   // Assigning a [keyBuilder] is strongly recommended when `true`.
   allowPostMethod: false,
 );

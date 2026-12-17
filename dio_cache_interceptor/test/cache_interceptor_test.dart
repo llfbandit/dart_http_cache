@@ -214,6 +214,54 @@ void main() {
     expect(resp.extra[extraCacheKey], isNotNull);
   });
 
+  group('QUERY', () {
+    const url = '${MockHttpClientAdapter.mockBase}/query';
+
+    Future<Response> query(Object? data, [Dio? client]) =>
+        (client ?? dio).request(
+          url,
+          data: data,
+          options: Options(method: 'QUERY'),
+        );
+
+    test('is cached by body', () async {
+      final a = await query({'q': 'a'});
+      expect(a.extra[extraFromNetworkKey], isTrue);
+
+      final hit = await query({'q': 'a'});
+      expect(hit.extra[extraFromNetworkKey], isFalse);
+      expect(hit.data['body'], '{q: a}');
+
+      final b = await query({'q': 'b'});
+      expect(b.extra[extraFromNetworkKey], isTrue);
+      expect(b.data['body'], '{q: b}');
+      expect(b.extra[extraCacheKey], isNot(a.extra[extraCacheKey]));
+    });
+
+    test('does not share the GET entry', () async {
+      final get = await dio.get(url);
+      final rq = await query('');
+      expect(rq.extra[extraFromNetworkKey], isTrue);
+      expect(rq.extra[extraCacheKey], isNot(get.extra[extraCacheKey]));
+    });
+
+    test('is cached before the implied content type', () async {
+      final first = Dio()..httpClientAdapter = MockHttpClientAdapter();
+      first.interceptors.insert(0, DioCacheInterceptor(options: options));
+      addTearDown(first.close);
+
+      await query({'q': 'a'}, first);
+      final hit = await query({'q': 'a'}, first);
+      expect(hit.extra[extraFromNetworkKey], isFalse);
+    });
+
+    test('with a body it can\'t key is not cached', () async {
+      final resp = await query(FormData.fromMap({'q': 'a'}));
+      expect(resp.statusCode, 200);
+      expect(resp.extra[extraCacheKey], isNull);
+    });
+  });
+
   test('Fetch hitCacheOnErrorCodes 500', () async {
     var resp = await dio.get('${MockHttpClientAdapter.mockBase}/ok');
     final key = resp.extra[extraCacheKey];

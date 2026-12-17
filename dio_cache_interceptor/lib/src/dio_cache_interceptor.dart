@@ -39,19 +39,18 @@ class DioCacheInterceptor extends Interceptor {
     try {
       final cacheOptions = _getCacheOptions(options);
 
-      if (_shouldSkip(options, options: cacheOptions)) {
-        handler.next(options);
-        return;
-      }
-
-      // Early ends if policy does not require cache lookup.
+      // Early ends if not cacheable or policy does not require cache lookup.
       final policy = cacheOptions.policy;
-      if (policy != CachePolicy.request && policy != CachePolicy.forceCache) {
+      final key =
+          policy == CachePolicy.request || policy == CachePolicy.forceCache
+          ? _getCacheKey(cacheOptions, options)
+          : null;
+      if (key == null) {
         handler.next(options);
         return;
       }
 
-      final cached = await _loadCacheResponse(options);
+      final cached = await _loadCacheResponse(key, cacheOptions);
       final strategy = await CacheStrategyFactory(
         request: DioBaseRequest(options),
         cacheResponse: cached?.response,
@@ -99,20 +98,19 @@ class DioCacheInterceptor extends Interceptor {
     try {
       final cacheOptions = _getCacheOptions(response.requestOptions);
 
-      if (_shouldSkip(
+      final key = _getCacheKey(
+        cacheOptions,
         response.requestOptions,
         response: response,
-        options: cacheOptions,
-      )) {
+      );
+      if (key == null) {
         handler.next(response);
         return;
       }
 
       if (cacheOptions.policy == CachePolicy.noCache) {
         // Delete previous potential cached response
-        await _getCacheStore(
-          cacheOptions,
-        ).delete(_getCacheKey(cacheOptions, response.requestOptions));
+        await _getCacheStore(cacheOptions).delete(key);
       }
 
       // Is status 304 being set as valid status?
@@ -120,7 +118,7 @@ class DioCacheInterceptor extends Interceptor {
       if (response.statusCode == 304) {
         // Update cache response with response header values
         final request = response.requestOptions;
-        final cached = await _loadCacheResponse(request);
+        final cached = await _loadCacheResponse(key, cacheOptions);
         final read = cached == null
             ? null
             : await _readContent(cached, cacheOptions);
@@ -139,6 +137,7 @@ class DioCacheInterceptor extends Interceptor {
       await _saveResponse(
         response,
         cacheOptions,
+        key,
         statusCode: response.statusCode,
         refreshed: refreshed,
       );
@@ -155,39 +154,41 @@ class DioCacheInterceptor extends Interceptor {
     try {
       final cacheOptions = _getCacheOptions(err.requestOptions);
 
-      if (_shouldSkip(err.requestOptions, options: cacheOptions, error: err)) {
+      final statusCode = err.response?.statusCode;
+      final key = isCacheCheckAllowed(statusCode, cacheOptions)
+          ? _getCacheKey(cacheOptions, err.requestOptions, error: err)
+          : null;
+      if (key == null) {
         handler.next(err);
         return;
       }
 
-      final statusCode = err.response?.statusCode;
-      if (isCacheCheckAllowed(statusCode, cacheOptions)) {
-        final cached = await _loadCacheResponse(err.requestOptions);
+      final cached = await _loadCacheResponse(key, cacheOptions);
 
-        // Do not use an entry after maxStale, except after a 304.
-        if (cached != null &&
-            (statusCode == 304 || !cached.response.isStaled())) {
-          final read = await _readContent(cached, cacheOptions);
+      // Do not use an entry after maxStale, except after a 304.
+      if (cached != null &&
+          (statusCode == 304 || !cached.response.isStaled())) {
+        final read = await _readContent(cached, cacheOptions);
 
-          if (read != null) {
-            final response = read.response.toResponse(err.requestOptions);
+        if (read != null) {
+          final response = read.response.toResponse(err.requestOptions);
 
-            // Only a 304 may refresh the cached headers (RFC 7232 4.1).
-            if (statusCode == 304) {
-              response.updateCacheHeaders(err.response!);
-              try {
-                await _saveResponse(
-                  response,
-                  cacheOptions,
-                  statusCode: 304,
-                  refreshed: read.streamed,
-                );
-              } catch (_) {}
-            }
-
-            handler.resolve(response);
-            return;
+          // Only a 304 may refresh the cached headers (RFC 7232 4.1).
+          if (statusCode == 304) {
+            response.updateCacheHeaders(err.response!);
+            try {
+              await _saveResponse(
+                response,
+                cacheOptions,
+                key,
+                statusCode: 304,
+                refreshed: read.streamed,
+              );
+            } catch (_) {}
           }
+
+          handler.resolve(response);
+          return;
         }
       }
 

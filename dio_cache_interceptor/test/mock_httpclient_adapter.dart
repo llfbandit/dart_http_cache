@@ -70,6 +70,15 @@ class MockHttpClientAdapter implements HttpClientAdapter {
             'etag': ['1234'],
           },
         );
+      case '/query':
+        return ResponseBody.fromString(
+          jsonEncode({'path': uri.path, 'body': '${options.data}'}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+            cacheControlHeader: ['max-age=600'],
+          },
+        );
       case '/exception':
         if (options.extra.containsKey('x-err')) {
           throw DioException(requestOptions: options);

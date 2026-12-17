@@ -3,9 +3,6 @@ part of 'dio_cache_interceptor.dart';
 /// A stored response, with the [StreamingCacheStore] entry it was read from.
 typedef _Cached = ({CacheResponse response, StreamingEntry? streamed});
 
-const String _getMethod = 'GET';
-const String _postMethod = 'POST';
-
 extension _DioCacheInterceptorUtils on DioCacheInterceptor {
   /// Gets cache options from given [request]
   /// or defaults to interceptor options.
@@ -49,47 +46,16 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     return (response: read, streamed: null);
   }
 
-  /// Check if the callback should not be proceed against HTTP method,
-  /// cancel error type or streamed response.
-  bool _shouldSkip(
-    RequestOptions? request, {
-    required CacheOptions options,
-    Response? response,
-    DioException? error,
-  }) {
-    if (error?.type == DioExceptionType.cancel) {
-      return true;
-    }
-
-    // Streamed responses can't be served from cache.
-    if (request?.responseType == ResponseType.stream) {
-      return true;
-    }
-
-    if (response?.extra[extraCacheKey] != null) {
-      return true;
-    }
-
-    final rqMethod = request?.method.toUpperCase();
-    var result = (rqMethod != _getMethod);
-    result &= (!options.allowPostMethod || rqMethod != _postMethod);
-
-    return result;
-  }
-
   /// Loads the cached response without its content.
-  Future<_Cached?> _loadCacheResponse(RequestOptions request) async {
-    final options = _getCacheOptions(request);
-    final cacheKey = _getCacheKey(options, request);
-
+  Future<_Cached?> _loadCacheResponse(String key, CacheOptions options) async {
     if (_streaming(options) case final streaming?) {
       // Content skipped. No cipher: nothing to decode.
-      final entry = await streaming.getHeaders(cacheKey);
+      final entry = await streaming.getHeaders(key);
       return entry == null ? null : (response: entry.response, streamed: entry);
     }
 
     final cacheStore = _getCacheStore(options);
-    final response = await cacheStore.get(cacheKey);
+    final response = await cacheStore.get(key);
     final read = await response?.readContent(
       options,
       readHeaders: true,
@@ -103,11 +69,11 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
   /// [refreshed]: the entry to update after a 304. Writes the headers only.
   Future<void> _saveResponse(
     Response response,
-    CacheOptions cacheOptions, {
+    CacheOptions cacheOptions,
+    String key, {
     int? statusCode,
     StreamingEntry? refreshed,
   }) async {
-    final key = _getCacheKey(cacheOptions, response.requestOptions);
     final streaming = refreshed != null ? _streaming(cacheOptions) : null;
 
     final strategy =
@@ -140,19 +106,27 @@ extension _DioCacheInterceptorUtils on DioCacheInterceptor {
     }
   }
 
-  String _getCacheKey(CacheOptions options, RequestOptions request) {
-    // Strip validation headers that CacheStrategyFactory injects into the
-    // request before forwarding it to the network.
-    // getFlattenHeaders returns a fresh case-insensitive map: no copy needed.
-    final headers = request.getFlattenHeaders();
-    headers.removeWhere(
-      (key, _) => conditionalRequestHeaders.contains(key.toLowerCase()),
-    );
+  /// Cache key of [request], or null to skip the cache: not cacheable,
+  /// cancelled, streamed response or [response] from cache.
+  String? _getCacheKey(
+    CacheOptions options,
+    RequestOptions request, {
+    Response? response,
+    DioException? error,
+  }) {
+    if (error?.type == DioExceptionType.cancel ||
+        request.responseType == ResponseType.stream ||
+        response?.extra[extraCacheKey] != null) {
+      return null;
+    }
 
-    return options.keyBuilder(
+    return requestCacheKey(
+      options,
+      method: request.method,
       url: request.uri,
-      headers: headers,
-      body: request.data,
+      // A fresh case-insensitive map: no copy needed.
+      headers: request.getFlattenHeaders,
+      body: () => request.data,
     );
   }
 }
